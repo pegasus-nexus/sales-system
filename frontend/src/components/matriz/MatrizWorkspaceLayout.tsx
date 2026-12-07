@@ -3,12 +3,12 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { LogOut, User as UserIcon, Lock, Check, Loader2, X, Eye, EyeOff } from 'lucide-react';
 import { MatrizBrowserBar } from './MatrizBrowserBar';
-import { MatrizAppsLauncher } from './MatrizAppsLauncher';
 import { useMatrizTabStore } from './matrizTabStore';
 import { useAuthStore } from '../../store/authStore';
 import ViewSearchModal from '../ViewSearchModal';
 import WhatsNewModal, { CURRENT_RELEASE_VERSION } from '../WhatsNewModal';
 import ImpersonationBanner from '../ImpersonationBanner';
+import { AppMenuBar } from '../launchpad/AppMenuBar';
 import { useLocalStorage } from 'usehooks-ts';
 import { changePassword } from '../../api/api';
 import { toast } from 'sonner';
@@ -21,7 +21,7 @@ export const MatrizWorkspaceLayout: React.FC<Props> = ({ children }) => {
     const location = useLocation();
     const navigate = useNavigate();
     const { logout, user } = useAuthStore();
-    const { syncWithRoute } = useMatrizTabStore();
+    const { syncWithRoute, bindOwner } = useMatrizTabStore();
 
     const [searchModalOpen, setSearchModalOpen] = useState(false);
     const [whatsNewOpen, setWhatsNewOpen] = useState(false);
@@ -42,6 +42,12 @@ export const MatrizWorkspaceLayout: React.FC<Props> = ({ children }) => {
         setWhatsNewOpen(true);
         setSeenRelease(CURRENT_RELEASE_VERSION);
     };
+
+    // Pestañas guardadas por usuario+tenant: otro usuario en este navegador no las hereda
+    const ownerKey = `${user?.tenant_id ?? ''}:${user?._id ?? ''}`;
+    useEffect(() => {
+        bindOwner(ownerKey);
+    }, [ownerKey, bindOwner]);
 
     // Sincronizar ruta actual con la barra de pestañas
     useEffect(() => {
@@ -114,13 +120,15 @@ export const MatrizWorkspaceLayout: React.FC<Props> = ({ children }) => {
             />
 
             {/* Main Canvas (100% de la pantalla sin sidebar abrumador) */}
+            {!isLauncherPath && <AppMenuBar />}
+
             <main className="flex-1 w-full min-h-0 relative overflow-hidden bg-[#0c0f17]">
                 <div
                     className={`h-full w-full overflow-y-auto custom-scrollbar ${
                         isLauncherPath ? 'bg-[#0c0f17]' : 'bg-[#f4f6f8] text-gray-900'
                     }`}
                 >
-                    {isLauncherPath ? <MatrizAppsLauncher /> : children}
+                    {children}
                 </div>
             </main>
 

@@ -59,16 +59,13 @@ const WhatsAppPage = lazy(() => import('./pages/WhatsAppPage'));
 const MomentosTaboadaPage = lazy(() => import('./pages/MomentosTaboadaPage'));
 import { RequireCustomModule } from './components/RequireCustomModule';
 import { MODULO_MOMENTOS_TABOADA } from './utils/tenantModules';
+import { hasNavFeature } from './navigation/navAccess';
 const RecordatoriosPage = lazy(() => import('./pages/RecordatoriosPage'));
-const BranchAppsLauncher = lazy(() => import('./components/branch/BranchAppsLauncher').then(m => ({ default: m.BranchAppsLauncher })));
-const MatrizAppsLauncher = lazy(() => import('./components/matriz/MatrizAppsLauncher').then(m => ({ default: m.MatrizAppsLauncher })));
+const AppsLauncher = lazy(() => import('./components/launchpad/AppsLauncher').then(m => ({ default: m.AppsLauncher })));
 
 const AppsLauncherDispatcher: React.FC = () => {
   const { role } = useAuthStore();
-  if (['ADMIN_MATRIZ', 'ADMIN'].includes(role ?? '')) {
-    return <MatrizAppsLauncher />;
-  }
-  return <BranchAppsLauncher />;
+  return <AppsLauncher variant={['ADMIN_MATRIZ', 'ADMIN'].includes(role ?? '') ? 'matriz' : 'branch'} />;
 };
 import { useAuthStore } from './store/authStore';
 import { getMyFeatures, getMyTenant, getMe } from './api/api';
@@ -216,11 +213,9 @@ const ProtectedRoute = ({
   }
 
   // Verificar feature flag si se especificó
-  if (requiredFeature && !hasFeature(requiredFeature)) {
-    // Módulos operativos principales (ventas, caja, inventario, pedidos internos, créditos, control qr) siempre están disponibles para roles autorizados
-    if (['VENTAS', 'CAJA', 'INVENTARIO', 'CREDITOS', 'CONTROL_QR', 'PEDIDOS_INTERNOS', 'PEDIDOS'].includes(requiredFeature)) {
-      return children;
-    }
+  // Módulos operativos principales (CORE_FEATURES) siempre están disponibles para roles autorizados;
+  // el launcher usa la misma regla para no ocultar apps que la ruta sí abre.
+  if (requiredFeature && !hasNavFeature(requiredFeature, hasFeature)) {
     return <Navigate to="/" replace />;
   }
 

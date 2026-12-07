@@ -14,7 +14,7 @@ import {
     Activity
 } from 'lucide-react';
 import { useMatrizTabStore, type MatrizTabItem } from './matrizTabStore';
-import { MATRIZ_APPS } from './matrizApps';
+import { getAppById } from '../../navigation/navAccess';
 import { useAuthStore } from '../../store/authStore';
 
 interface Props {
@@ -98,12 +98,8 @@ export const MatrizBrowserBar: React.FC<Props> = ({
                 {/* Lista de Pestañas Abiertas */}
                 <div className="flex items-center gap-1.5 min-w-0">
                     {tabs.map(tab => {
-                        const appDef = MATRIZ_APPS.find(a => a.id === tab.id);
-                        const Icon = appDef?.icon || Activity;
-                        const fullLocation = location.search ? `${location.pathname}${location.search}` : location.pathname;
-                        const isActive =
-                            !isLauncherActive &&
-                            (activeTabId === tab.id || fullLocation === tab.path || location.pathname === tab.path.split('?')[0]);
+                        const Icon = getAppById(tab.id)?.icon || Activity;
+                        const isActive = !isLauncherActive && activeTabId === tab.id;
 
                         return (
                             <div
