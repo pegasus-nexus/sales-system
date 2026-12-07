@@ -182,13 +182,9 @@ export const BranchBrowserBar: React.FC<Props> = ({
                             >
                                 <div className="flex items-center gap-2">
                                     <LayoutTemplate size={14} className="text-purple-400" />
-                                    <span>Modo Pestañas Odoo</span>
+                                    <span>Cambiar a vista clásica</span>
                                 </div>
-                                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                                    isWorkspaceMode ? 'bg-purple-600 text-white' : 'bg-white/10 text-gray-400'
-                                }`}>
-                                    {isWorkspaceMode ? 'Activo' : 'Clásico'}
-                                </span>
+                                <span className="text-[10px] text-gray-500">menú lateral</span>
                             </button>
 
                             <button

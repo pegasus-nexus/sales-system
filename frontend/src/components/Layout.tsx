@@ -88,23 +88,33 @@ function TrialWarningBanner() {
     return null;
 }
 
+/**
+ * Elige la vista: Apps (launchpad con pestañas) o clásica (menú lateral).
+ * Solo decide; cada vista es su propio componente para que cambiar de vista
+ * en caliente no altere el orden de hooks.
+ */
 export default function Layout({ children }: LayoutProps) {
-    const location = useLocation();
-    const { logout, user, role, hasFeature, modulos_activos } = useAuthStore();
+    const role = useAuthStore(state => state.role);
+    const isMatrizWorkspaceEnabled = useMatrizTabStore(state => state.isWorkspaceMode);
+    const isBranchWorkspaceEnabled = useBranchTabStore(state => state.isWorkspaceMode);
 
     if (role === 'CATALOGO_MERCHANT') {
         return <Navigate to="/catalogo/admin" replace />;
     }
-
-    const isMatrizWorkspaceEnabled = useMatrizTabStore(state => state.isWorkspaceMode);
     if (['ADMIN_MATRIZ', 'ADMIN'].includes(role ?? '') && isMatrizWorkspaceEnabled) {
         return <MatrizWorkspaceLayout>{children}</MatrizWorkspaceLayout>;
     }
-
-    const isBranchWorkspaceEnabled = useBranchTabStore(state => state.isWorkspaceMode);
     if (role === 'ADMIN_SUCURSAL' && isBranchWorkspaceEnabled) {
         return <BranchWorkspaceLayout>{children}</BranchWorkspaceLayout>;
     }
+    return <ClassicLayout>{children}</ClassicLayout>;
+}
+
+function ClassicLayout({ children }: LayoutProps) {
+    const location = useLocation();
+    const { logout, user, role, hasFeature, modulos_activos } = useAuthStore();
+    const isMatrizWorkspaceEnabled = useMatrizTabStore(state => state.isWorkspaceMode);
+    const isBranchWorkspaceEnabled = useBranchTabStore(state => state.isWorkspaceMode);
     const impersonationChain = useAuthStore(state => state.impersonationChain) || [];
     const originalToken = useAuthStore(state => state.originalToken);
     const isImpersonating = impersonationChain.length > 0 || Boolean(originalToken);
@@ -512,7 +522,29 @@ export default function Layout({ children }: LayoutProps) {
                                 )}
                             </div>
                         </button>
-                        <button 
+                        {/* Cambiar a la vista Apps (launchpad). La vuelta a la clásica está en el menú de usuario de esa vista. */}
+                        {['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL'].includes(role ?? '') && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    const store = role === 'ADMIN_SUCURSAL' ? useBranchTabStore : useMatrizTabStore;
+                                    store.getState().setWorkspaceMode(true);
+                                    navigate('/apps');
+                                }}
+                                title={isCollapsed ? 'Cambiar a vista Apps' : 'Usar la vista Apps (launchpad), como en Odoo'}
+                                className={cn(
+                                    "flex items-center gap-2.5 px-3 py-2 rounded-xl transition-all duration-200 text-xs font-semibold group cursor-pointer text-gray-400 hover:text-white hover:bg-white/5",
+                                    isCollapsed ? "justify-center px-0 py-2.5" : ""
+                                )}
+                            >
+                                <LayoutGrid size={16} className="shrink-0 text-gray-400 group-hover:text-indigo-300 transition-colors" />
+                                <div className={cn("overflow-hidden transition-all duration-300 flex items-center flex-1", isCollapsed ? "w-0 opacity-0 hidden" : "w-auto opacity-100")}>
+                                    <span className="whitespace-nowrap">Cambiar a vista Apps</span>
+                                </div>
+                            </button>
+                        )}
+
+                        <button
                             onClick={() => openProfileModal('profile')}
                             title={isCollapsed ? (user?.full_name || user?.username || 'Mi Perfil') : 'Personalizar mi perfil y contraseña'}
                             className={cn(
@@ -992,8 +1024,8 @@ export default function Layout({ children }: LayoutProps) {
                                         {['ADMIN_MATRIZ', 'ADMIN'].includes(role ?? '') && (
                                             <div className="p-3 bg-indigo-50/70 rounded-xl border border-indigo-100 flex items-center justify-between">
                                                 <div>
-                                                    <span className="block text-xs font-bold text-indigo-950">Modo Ventanas / Pestañas</span>
-                                                    <span className="block text-[11px] text-indigo-700">Espacio de trabajo multitarea tipo OS para Matriz</span>
+                                                    <span className="block text-xs font-bold text-indigo-950">Vista Apps (launchpad)</span>
+                                                    <span className="block text-[11px] text-indigo-700">Apps y pestañas como Odoo; desactívala para usar el menú lateral clásico</span>
                                                 </div>
                                                 <button
                                                     type="button"
@@ -1012,8 +1044,8 @@ export default function Layout({ children }: LayoutProps) {
                                         {role === 'ADMIN_SUCURSAL' && (
                                             <div className="p-3 bg-purple-50/70 rounded-xl border border-purple-100 flex items-center justify-between">
                                                 <div>
-                                                    <span className="block text-xs font-bold text-purple-950">Modo Pestañas Odoo</span>
-                                                    <span className="block text-[11px] text-purple-700">Espacio de trabajo multitarea sin barra lateral</span>
+                                                    <span className="block text-xs font-bold text-purple-950">Vista Apps (launchpad)</span>
+                                                    <span className="block text-[11px] text-purple-700">Apps y pestañas como Odoo; desactívala para usar el menú lateral clásico</span>
                                                 </div>
                                                 <button
                                                     type="button"
