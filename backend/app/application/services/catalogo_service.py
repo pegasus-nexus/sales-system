@@ -2,7 +2,6 @@ import re
 import secrets
 import unicodedata
 from typing import Optional, List, Dict, Any
-from datetime import timedelta
 from fastapi import HTTPException, status
 from google.oauth2 import id_token
 from google.auth.transport import requests as google_requests
@@ -24,9 +23,8 @@ from app.domain.schemas.catalogo import (
     PublicCatalogoResponse,
 )
 from app.infrastructure.auth import (
-    create_access_token,
+    create_user_access_token,
     get_password_hash,
-    ACCESS_TOKEN_EXPIRE_MINUTES,
 )
 from app.domain.models.user import UserRole
 from app.infrastructure.core.config import settings
@@ -112,15 +110,12 @@ class CatalogoService:
         }
         await self.config_repo.create(config_data)
 
-        expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-        token = create_access_token(
-            data={
-                "sub": user["username"],
-                "role": user["role"],
-                "tenant_id": tenant_id,
-                "sucursal_id": None
-            },
-            expires_delta=expires
+        token = create_user_access_token(
+            user_id=user["id"],
+            username=user["username"],
+            role=user["role"],
+            tenant_id=tenant_id,
+            sucursal_id=None,
         )
 
         return CatalogoAuthResponse(
@@ -163,15 +158,13 @@ class CatalogoService:
             slug = config.get("slug", "") if config else ""
             b_name = config.get("business_name", full_name) if config else full_name
 
-            expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-            token = create_access_token(
-                data={
-                    "sub": existing_user["username"],
-                    "role": existing_user.get("role", UserRole.CATALOGO_MERCHANT.value),
-                    "tenant_id": tenant_id,
-                    "sucursal_id": existing_user.get("sucursal_id")
-                },
-                expires_delta=expires
+            token = create_user_access_token(
+                user_id=existing_user["id"],
+                username=existing_user["username"],
+                role=existing_user.get("role", UserRole.CATALOGO_MERCHANT.value),
+                tenant_id=tenant_id,
+                sucursal_id=existing_user.get("sucursal_id"),
+                token_version=existing_user.get("token_version", 0) or 0,
             )
             return CatalogoAuthResponse(
                 access_token=token,
@@ -213,15 +206,12 @@ class CatalogoService:
         }
         await self.config_repo.create(config_data)
 
-        expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-        token = create_access_token(
-            data={
-                "sub": user["username"],
-                "role": user["role"],
-                "tenant_id": tenant_id,
-                "sucursal_id": None
-            },
-            expires_delta=expires
+        token = create_user_access_token(
+            user_id=user["id"],
+            username=user["username"],
+            role=user["role"],
+            tenant_id=tenant_id,
+            sucursal_id=None,
         )
         return CatalogoAuthResponse(
             access_token=token,

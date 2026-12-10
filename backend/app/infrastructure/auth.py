@@ -3,6 +3,7 @@ from typing import Optional
 import jwt
 from jwt.exceptions import PyJWTError as JWTError
 import bcrypt
+from beanie import PydanticObjectId
 from fastapi import Depends, HTTPException, status, Request
 from fastapi.security import OAuth2PasswordBearer
 from app.domain.models.user import User, UserRole
@@ -22,6 +23,8 @@ CATALOGO_ALLOWED_PREFIXES = (
     "/api/v1/users/me",
     "/api/v1/auth/me",
     "/api/v1/auth/change-password",
+    "/api/v1/auth/email/",
+    "/api/v1/auth/sessions/",
     "/api/v1/users/ping",
 )
 
@@ -48,6 +51,81 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
 
 
+# Versión del formato de claims. v2: "sub" es el ID del usuario (inequívoco
+# entre empresas). Sin "v": token antiguo, "sub" es el username.
+TOKEN_CLAIMS_VERSION = 2
+
+
+def create_user_access_token(
+    *,
+    user_id: str,
+    username: str,
+    role: str,
+    tenant_id: Optional[str],
+    sucursal_id: Optional[str],
+    token_version: int = 0,
+    expires_delta: Optional[timedelta] = None,
+) -> str:
+    """
+    Emite el JWT de sesión identificando al usuario por su ID, no por su username.
+    "tv" es la versión de sesión del usuario: si cambia (contraseña nueva,
+    cierre de sesiones), los tokens anteriores dejan de ser válidos.
+    """
+    return create_access_token(
+        data={
+            "sub": str(user_id),
+            "v": TOKEN_CLAIMS_VERSION,
+            "username": username,
+            "role": role,
+            "tenant_id": tenant_id,
+            "sucursal_id": sucursal_id,
+            "tv": token_version,
+        },
+        expires_delta=expires_delta or timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES),
+    )
+
+
+def create_access_token_for_user(user: User, expires_delta: Optional[timedelta] = None) -> str:
+    return create_user_access_token(
+        user_id=str(user.id),
+        username=user.username,
+        role=user.role,
+        tenant_id=user.tenant_id,
+        sucursal_id=user.sucursal_id,
+        token_version=getattr(user, "token_version", 0) or 0,
+        expires_delta=expires_delta,
+    )
+
+
+async def resolve_user_from_claims(payload: dict) -> Optional[User]:
+    """
+    Resuelve el usuario del token. El username solo es único dentro de una
+    empresa, así que nunca se busca por username sin acotar por tenant_id.
+    Además, el tenant_id del token debe coincidir con el del usuario.
+    """
+    sub = payload.get("sub")
+    if not sub or not isinstance(sub, str):
+        return None
+
+    token_tenant_id = payload.get("tenant_id")
+    if payload.get("v") == TOKEN_CLAIMS_VERSION:
+        if not PydanticObjectId.is_valid(sub):
+            return None
+        user = await User.get(PydanticObjectId(sub))
+    else:
+        # Token antiguo (sub=username): solo se acepta acotado a su empresa.
+        user = await User.find_one({"username": sub, "tenant_id": token_tenant_id})
+
+    if user is None or user.tenant_id != token_tenant_id:
+        return None
+    # Sesión revocada: el token es de una versión anterior (contraseña cambiada,
+    # "cerrar todas las sesiones"). Los tokens antiguos sin "v" vencen solos.
+    if payload.get("v") == TOKEN_CLAIMS_VERSION:
+        if payload.get("tv", 0) != (getattr(user, "token_version", 0) or 0):
+            return None
+    return user
+
+
 async def get_current_user(token: str = Depends(oauth2_scheme)) -> User:
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -56,13 +134,10 @@ async def get_current_user(token: str = Depends(oauth2_scheme)) -> User:
     )
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        username: str = payload.get("sub")
-        if username is None:
-            raise credentials_exception
     except JWTError:
         raise credentials_exception
 
-    user = await User.find_one(User.username == username)
+    user = await resolve_user_from_claims(payload)
     if user is None:
         raise credentials_exception
 

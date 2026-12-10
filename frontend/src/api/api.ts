@@ -2196,7 +2196,15 @@ export const updateSaasStaff = (id: string, data: any) => client<any>(`/saas-sta
 
 export const deleteSaasStaff = (id: string) => client<{ message: string }>(`/saas-staff/${id}`, { method: 'DELETE' });
 
-export const changePassword = (data: { current_password: string; new_password: string }) => client<{ message: string }>('/auth/change-password', { method: 'POST', body: data });
+// Cambiar la contraseña cierra todas las sesiones en el backend; el token nuevo
+// mantiene abierta la sesión actual.
+export const changePassword = async (data: { current_password: string; new_password: string }) => {
+    const res = await client<{ message: string; access_token?: string }>('/auth/change-password', { method: 'POST', body: data });
+    if (res.access_token) {
+        useAuthStore.setState({ token: res.access_token });
+    }
+    return res;
+};
 
 export const requestAccountActivation = (data: { email: string; full_name: string; business_name?: string }) =>
     client<{ status: string; message: string; email: string }>('/auth/request-activation', { method: 'POST', body: data });

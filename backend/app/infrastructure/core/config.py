@@ -71,6 +71,12 @@ class Settings(BaseSettings):
     RESEND_API_KEY: str = ""
     EMAIL_FROM: str = "Pegasus Nexus <onboarding@resend.dev>"
     EMAIL_VERIFICATION_TOKEN_EXPIRE_HOURS: int = 24
+    PASSWORD_RESET_TOKEN_EXPIRE_MINUTES: int = 60
+    INVITATION_TOKEN_EXPIRE_HOURS: int = 72
+    EMAIL_CODE_EXPIRE_MINUTES: int = 10
+    EMAIL_CODE_MAX_ATTEMPTS: int = 5
+    LOGIN_MAX_FAILED_ATTEMPTS: int = 5
+    LOGIN_LOCKOUT_MINUTES: int = 15
 
     model_config = SettingsConfigDict(env_file=("backend/.env", ".env"), extra="ignore")
 

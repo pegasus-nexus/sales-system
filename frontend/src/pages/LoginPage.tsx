@@ -97,6 +97,12 @@ export default function LoginPage() {
             });
 
             if (!response.ok) {
+                // 409: el correo/usuario coincide con varias cuentas de distintas empresas.
+                // 423: cuenta bloqueada temporalmente por intentos fallidos.
+                if (response.status === 409 || response.status === 423) {
+                    const body = await response.json().catch(() => null);
+                    throw new Error(body?.detail || 'Hay más de una cuenta con estos datos. Ingresa con tu nombre de usuario.');
+                }
                 throw new Error('Usuario o contraseña incorrectos');
             }
 
