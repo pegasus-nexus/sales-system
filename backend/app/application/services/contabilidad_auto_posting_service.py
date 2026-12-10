@@ -1,15 +1,34 @@
-from typing import Optional, List
-from datetime import datetime, timezone
+import logging
+from datetime import UTC, datetime
 from decimal import Decimal
 
-from app.domain.models.contabilidad import (
-    CuentaContable, AsientoContable, LineaAsiento, NaturalezaCuenta
+from app.application.services.contabilidad_desglose import (
+    _q,
+    calcular_desglose_venta,
 )
-from app.domain.models.base import DecimalMoney
-from app.domain.models.compra import PurchaseReception
-from app.domain.models.sale import Sale
-from app.domain.models.caja import CajaMovimiento
 from app.application.services.contabilidad_service import ContabilidadService
+from app.domain.models.base import DecimalMoney
+from app.domain.models.caja import CajaMovimiento
+from app.domain.models.compra import PurchaseReception
+from app.domain.models.contabilidad import (
+    AsientoContable,
+    CuentaContable,
+    LineaAsiento,
+    NaturalezaCuenta,
+)
+from app.domain.models.sale import Sale
+
+logger = logging.getLogger(__name__)
+
+_ZERO = Decimal("0")
+
+
+def asiento_cuadra(lineas: list[LineaAsiento]) -> bool:
+    """Partida doble: suma del debe == suma del haber (al centavo) y > 0."""
+    debe = sum((Decimal(str(linea.debe)) for linea in lineas), _ZERO)
+    haber = sum((Decimal(str(linea.haber)) for linea in lineas), _ZERO)
+    return debe > _ZERO and _q(debe) == _q(haber)
+
 
 class ContabilidadAutoPostingService:
     @staticmethod
@@ -24,7 +43,7 @@ class ContabilidadAutoPostingService:
         return 1
 
     @staticmethod
-    async def _get_or_seed_account(tenant_id: str, codigo: str, session=None) -> Optional[CuentaContable]:
+    async def _get_or_seed_account(tenant_id: str, codigo: str, session=None) -> CuentaContable | None:
         cuenta = await CuentaContable.find_one(
             CuentaContable.tenant_id == tenant_id,
             CuentaContable.codigo == codigo,
@@ -53,12 +72,36 @@ class ContabilidadAutoPostingService:
         await cuenta.save(session=session)
 
     @classmethod
+    async def _publicar(
+        cls,
+        asiento: AsientoContable,
+        cuentas: dict[str, CuentaContable],
+        session=None,
+    ) -> AsientoContable | None:
+        """Valida debe == haber, inserta el asiento y recién entonces actualiza saldos."""
+        if not asiento_cuadra(asiento.lineas):
+            logger.error(
+                "Asiento descuadrado NO insertado (tenant=%s ref=%s/%s debe=%s haber=%s)",
+                asiento.tenant_id, asiento.referencia_tipo, asiento.referencia_id,
+                asiento.total_debe, asiento.total_haber,
+            )
+            return None
+        await asiento.insert(session=session)
+        for linea in asiento.lineas:
+            cuenta = cuentas.get(linea.cuenta_id)
+            if cuenta is not None:
+                await cls._update_account_balance(
+                    cuenta, Decimal(str(linea.debe)), Decimal(str(linea.haber)), session=session
+                )
+        return asiento
+
+    @classmethod
     async def post_purchase_reception(
-        cls, 
-        reception: PurchaseReception, 
-        usuario_nombre: str, 
+        cls,
+        reception: PurchaseReception,
+        usuario_nombre: str,
         session=None
-    ) -> Optional[AsientoContable]:
+    ) -> AsientoContable | None:
         """
         Genera el asiento contable por ingreso de mercadería (Compra):
         DEBE:  1.1.3 Inventarios
@@ -70,7 +113,7 @@ class ContabilidadAutoPostingService:
 
         tenant_id = reception.tenant_id
         cta_inventario = await cls._get_or_seed_account(tenant_id, "1.1.3", session=session)
-        
+
         is_credito = reception.metodo_pago in ["CREDITO", "CONSIGNACION"]
         haber_codigo = "2.1.1" if is_credito else "1.1.1"
         cta_haber = await cls._get_or_seed_account(tenant_id, haber_codigo, session=session)
@@ -102,7 +145,7 @@ class ContabilidadAutoPostingService:
         asiento = AsientoContable(
             tenant_id=tenant_id,
             numero=numero,
-            fecha=reception.fecha_recepcion or datetime.now(timezone.utc),
+            fecha=reception.fecha_recepcion or datetime.now(UTC),
             descripcion=f"Compra/Ingreso de mercadería a {reception.proveedor_nombre} (Doc {reception.numero_documento})",
             lineas=lineas,
             total_debe=total_dm,
@@ -112,139 +155,113 @@ class ContabilidadAutoPostingService:
             es_automatico=True,
             creado_por=usuario_nombre
         )
-        await asiento.insert(session=session)
-
-        await cls._update_account_balance(cta_inventario, delta_debe=total, delta_haber=Decimal("0"), session=session)
-        await cls._update_account_balance(cta_haber, delta_debe=Decimal("0"), delta_haber=total, session=session)
-
-        return asiento
+        cuentas = {str(cta_inventario.id): cta_inventario, str(cta_haber.id): cta_haber}
+        return await cls._publicar(asiento, cuentas, session=session)
 
     @classmethod
     async def post_sale(
-        cls, 
-        sale: Sale, 
-        usuario_nombre: str, 
-        session=None
-    ) -> Optional[AsientoContable]:
+        cls,
+        sale: Sale,
+        usuario_nombre: str,
+        session=None,
+        monto_credito: Decimal | None = None,
+    ) -> AsientoContable | None:
         """
         Genera el asiento contable por venta y costo de ventas:
-        Asiento 1: Ingreso por ventas
-          DEBE: 1.1.1 Caja y Bancos (pagos contado/qr/tarjeta) y/o 1.1.2 Cuentas por Cobrar (crédito)
+          DEBE: 1.1.1 Caja y Bancos (cobrado neto) y/o 1.1.2 Cuentas por Cobrar (crédito)
           HABER: 4.1 Ventas Netas
-        Asiento 2: Reconocimiento del Costo de Ventas
-          DEBE: 5.1 Costo de Ventas
-          HABER: 1.1.3 Inventarios
+          DEBE: 5.1 Costo de Ventas / HABER: 1.1.3 Inventarios
+        `monto_credito` opcional; si no se pasa se deduce de la venta persistida
+        (ver calcular_desglose_venta).
         """
-        total_venta = Decimal(str(sale.total))
-        if total_venta <= Decimal("0"):
+        total_venta = _q(sale.total)
+        if total_venta <= _ZERO:
             return None
 
         tenant_id = sale.tenant_id
-        cta_caja = await cls._get_or_seed_account(tenant_id, "1.1.1", session=session)
-        cta_cxc = await cls._get_or_seed_account(tenant_id, "1.1.2", session=session)
-        cta_ventas = await cls._get_or_seed_account(tenant_id, "4.1", session=session)
-        cta_costo = await cls._get_or_seed_account(tenant_id, "5.1", session=session)
-        cta_inventario = await cls._get_or_seed_account(tenant_id, "1.1.3", session=session)
+        ref = str(sale.id)[-6:]
+        monto_contado, monto_credito = calcular_desglose_venta(sale, monto_credito)
 
+        cta_caja = await cls._get_or_seed_account(tenant_id, "1.1.1", session=session)
+        cta_ventas = await cls._get_or_seed_account(tenant_id, "4.1", session=session)
         if not cta_caja or not cta_ventas:
+            logger.error("post_sale: faltan cuentas 1.1.1/4.1 (tenant=%s venta=%s)", tenant_id, sale.id)
             return None
 
-        # Desglose de pagos
-        monto_credito = Decimal("0")
-        for pago in getattr(sale, "pagos", []):
-            if pago.metodo == "CREDITO":
-                monto_credito += Decimal(str(pago.monto))
-        
-        monto_contado = total_venta - monto_credito
-        if monto_contado < Decimal("0"):
-            monto_contado = Decimal("0")
+        cta_cxc = None
+        if monto_credito > _ZERO:
+            cta_cxc = await cls._get_or_seed_account(tenant_id, "1.1.2", session=session)
+            if not cta_cxc:
+                # Conservador: sin CxC no se genera un asiento descuadrado ni se carga a Caja.
+                logger.error(
+                    "post_sale: venta a crédito sin cuenta 1.1.2; asiento NO generado (tenant=%s venta=%s)",
+                    tenant_id, sale.id,
+                )
+                return None
 
-        lineas: List[LineaAsiento] = []
-        if monto_contado > Decimal("0"):
-            lineas.append(LineaAsiento(
-                cuenta_id=str(cta_caja.id),
-                cuenta_codigo=cta_caja.codigo,
-                cuenta_nombre=cta_caja.nombre,
-                debe=DecimalMoney(str(monto_contado)),
-                haber=DecimalMoney("0.00"),
-                descripcion=f"Cobro venta #{str(sale.id)[-6:]}"
-            ))
-            await cls._update_account_balance(cta_caja, delta_debe=monto_contado, delta_haber=Decimal("0"), session=session)
-
-        if monto_credito > Decimal("0") and cta_cxc:
-            lineas.append(LineaAsiento(
-                cuenta_id=str(cta_cxc.id),
-                cuenta_codigo=cta_cxc.codigo,
-                cuenta_nombre=cta_cxc.nombre,
-                debe=DecimalMoney(str(monto_credito)),
-                haber=DecimalMoney("0.00"),
-                descripcion=f"Venta al crédito cliente #{str(sale.id)[-6:]}"
-            ))
-            await cls._update_account_balance(cta_cxc, delta_debe=monto_credito, delta_haber=Decimal("0"), session=session)
-
-        # Haber: Ventas Netas
-        lineas.append(LineaAsiento(
-            cuenta_id=str(cta_ventas.id),
-            cuenta_codigo=cta_ventas.codigo,
-            cuenta_nombre=cta_ventas.nombre,
-            debe=DecimalMoney("0.00"),
-            haber=DecimalMoney(str(total_venta)),
-            descripcion=f"Ingreso por venta POS #{str(sale.id)[-6:]}"
-        ))
-        await cls._update_account_balance(cta_ventas, delta_debe=Decimal("0"), delta_haber=total_venta, session=session)
+        cuentas: dict[str, CuentaContable] = {str(cta_caja.id): cta_caja, str(cta_ventas.id): cta_ventas}
+        lineas: list[LineaAsiento] = []
+        if monto_contado > _ZERO:
+            lineas.append(cls._linea(cta_caja, debe=monto_contado, descripcion=f"Cobro venta #{ref}"))
+        if cta_cxc is not None:
+            cuentas[str(cta_cxc.id)] = cta_cxc
+            lineas.append(cls._linea(cta_cxc, debe=monto_credito, descripcion=f"Venta al crédito cliente #{ref}"))
+        lineas.append(cls._linea(cta_ventas, haber=total_venta, descripcion=f"Ingreso por venta POS #{ref}"))
 
         # Costo de ventas (si hay productos físicos con costo)
-        total_costo = Decimal("0")
-        for item in sale.items:
-            c_unit = Decimal(str(item.costo_unitario))
-            total_costo += c_unit * Decimal(str(item.cantidad))
+        total_costo = _q(sum(
+            (Decimal(str(item.costo_unitario)) * Decimal(str(item.cantidad)) for item in sale.items), _ZERO
+        ))
+        if total_costo > _ZERO:
+            cta_costo = await cls._get_or_seed_account(tenant_id, "5.1", session=session)
+            cta_inventario = await cls._get_or_seed_account(tenant_id, "1.1.3", session=session)
+            if cta_costo and cta_inventario:
+                cuentas[str(cta_costo.id)] = cta_costo
+                cuentas[str(cta_inventario.id)] = cta_inventario
+                lineas.append(cls._linea(cta_costo, debe=total_costo, descripcion=f"Costo de ventas mercadería #{ref}"))
+                lineas.append(cls._linea(cta_inventario, haber=total_costo, descripcion=f"Salida de inventario por venta #{ref}"))
 
-        if total_costo > Decimal("0") and cta_costo and cta_inventario:
-            lineas.append(LineaAsiento(
-                cuenta_id=str(cta_costo.id),
-                cuenta_codigo=cta_costo.codigo,
-                cuenta_nombre=cta_costo.nombre,
-                debe=DecimalMoney(str(total_costo)),
-                haber=DecimalMoney("0.00"),
-                descripcion=f"Costo de ventas mercadería #{str(sale.id)[-6:]}"
-            ))
-            lineas.append(LineaAsiento(
-                cuenta_id=str(cta_inventario.id),
-                cuenta_codigo=cta_inventario.codigo,
-                cuenta_nombre=cta_inventario.nombre,
-                debe=DecimalMoney("0.00"),
-                haber=DecimalMoney(str(total_costo)),
-                descripcion=f"Salida de inventario por venta #{str(sale.id)[-6:]}"
-            ))
-            await cls._update_account_balance(cta_costo, delta_debe=total_costo, delta_haber=Decimal("0"), session=session)
-            await cls._update_account_balance(cta_inventario, delta_debe=Decimal("0"), delta_haber=total_costo, session=session)
-
-        total_asiento_debe = sum((Decimal(str(l.debe)) for l in lineas), Decimal("0"))
-        total_asiento_haber = sum((Decimal(str(l.haber)) for l in lineas), Decimal("0"))
+        total_debe = sum((Decimal(str(linea.debe)) for linea in lineas), _ZERO)
+        total_haber = sum((Decimal(str(linea.haber)) for linea in lineas), _ZERO)
 
         numero = await cls._get_next_asiento_numero(tenant_id, session=session)
         asiento = AsientoContable(
             tenant_id=tenant_id,
             numero=numero,
             fecha=sale.created_at,
-            descripcion=f"Venta POS #{str(sale.id)[-6:]} y costo de mercadería",
+            descripcion=f"Venta POS #{ref} y costo de mercadería",
             lineas=lineas,
-            total_debe=DecimalMoney(str(total_asiento_debe)),
-            total_haber=DecimalMoney(str(total_asiento_haber)),
+            total_debe=DecimalMoney(str(total_debe)),
+            total_haber=DecimalMoney(str(total_haber)),
             referencia_tipo="VENTA",
             referencia_id=str(sale.id),
             es_automatico=True,
             creado_por=usuario_nombre
         )
-        await asiento.insert(session=session)
-        return asiento
+        return await cls._publicar(asiento, cuentas, session=session)
+
+    @staticmethod
+    def _linea(
+        cuenta: CuentaContable,
+        debe: Decimal = _ZERO,
+        haber: Decimal = _ZERO,
+        descripcion: str | None = None,
+    ) -> LineaAsiento:
+        return LineaAsiento(
+            cuenta_id=str(cuenta.id),
+            cuenta_codigo=cuenta.codigo,
+            cuenta_nombre=cuenta.nombre,
+            debe=DecimalMoney(str(debe)),
+            haber=DecimalMoney(str(haber)),
+            descripcion=descripcion,
+        )
 
     @classmethod
     async def post_caja_movimiento(
-        cls, 
-        mov: CajaMovimiento, 
+        cls,
+        mov: CajaMovimiento,
         session=None
-    ) -> Optional[AsientoContable]:
+    ) -> AsientoContable | None:
         """
         Genera el asiento contable por movimiento manual de caja:
         EGRESO (Gasto Operativo):
@@ -264,12 +281,13 @@ class ContabilidadAutoPostingService:
             return None
 
         monto_dm = DecimalMoney(str(monto))
-        lineas: List[LineaAsiento] = []
+        lineas: list[LineaAsiento] = []
 
         if mov.tipo == "EGRESO":
             cta_gasto = await cls._get_or_seed_account(tenant_id, "5.2", session=session)
             if not cta_gasto:
                 return None
+            cta_contra = cta_gasto
             lineas = [
                 LineaAsiento(
                     cuenta_id=str(cta_gasto.id),
@@ -288,12 +306,11 @@ class ContabilidadAutoPostingService:
                     descripcion="Salida de efectivo de caja"
                 )
             ]
-            await cls._update_account_balance(cta_gasto, delta_debe=monto, delta_haber=Decimal("0"), session=session)
-            await cls._update_account_balance(cta_caja, delta_debe=Decimal("0"), delta_haber=monto, session=session)
         else:
             cta_ingreso = await cls._get_or_seed_account(tenant_id, "4.2", session=session)
             if not cta_ingreso:
                 return None
+            cta_contra = cta_ingreso
             lineas = [
                 LineaAsiento(
                     cuenta_id=str(cta_caja.id),
@@ -312,14 +329,12 @@ class ContabilidadAutoPostingService:
                     descripcion=mov.descripcion or "Otros ingresos de caja"
                 )
             ]
-            await cls._update_account_balance(cta_caja, delta_debe=monto, delta_haber=Decimal("0"), session=session)
-            await cls._update_account_balance(cta_ingreso, delta_debe=Decimal("0"), delta_haber=monto, session=session)
 
         numero = await cls._get_next_asiento_numero(tenant_id, session=session)
         asiento = AsientoContable(
             tenant_id=tenant_id,
             numero=numero,
-            fecha=mov.fecha or datetime.now(timezone.utc),
+            fecha=mov.fecha or datetime.now(UTC),
             descripcion=f"Movimiento de Caja: {mov.tipo} - {mov.descripcion}",
             lineas=lineas,
             total_debe=monto_dm,
@@ -329,5 +344,5 @@ class ContabilidadAutoPostingService:
             es_automatico=True,
             creado_por=mov.cajero_name or "Cajero"
         )
-        await asiento.insert(session=session)
-        return asiento
+        cuentas = {str(cta_caja.id): cta_caja, str(cta_contra.id): cta_contra}
+        return await cls._publicar(asiento, cuentas, session=session)

@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import LibroDiarioTab from '../components/contabilidad/LibroDiarioTab';
+import { formatBs, formatBsParen, toLocalYMD, firstDayOfMonthYMD } from '../utils/contabilidad';
 
 const TAB_OPTIONS = [
   { id: 'plan', label: 'Plan de Cuentas', icon: BookOpen },
@@ -30,13 +31,32 @@ const TAB_OPTIONS = [
   { id: 'flujo', label: 'Flujo de Efectivo', icon: TrendingUp },
 ] as const;
 
+// Prefiere el margen del backend; si no viene, lo calcula. Sin ventas netas -> "—".
+const fmtPct = (pct: number | null | undefined, utilidad: number, ventasNetas: number): string => {
+  if (!ventasNetas) return '—';
+  const v = typeof pct === 'number' && Number.isFinite(pct) ? pct : ((utilidad || 0) / ventasNetas) * 100;
+  return `${v.toFixed(2)}%`;
+};
+
+const ErrorMsg = ({ error }: { error: unknown }) => (
+  <div className="text-center text-red-600 bg-red-50 border border-red-200 rounded-2xl py-10 px-4">
+    <p className="font-bold">No se pudo cargar el reporte</p>
+    <p className="text-sm mt-1">{error instanceof Error ? error.message : 'Intenta nuevamente.'}</p>
+  </div>
+);
+
+// Visible también al imprimir (sin print:hidden).
+const NotaPreliminar = () => (
+  <p className="text-xs text-gray-500 italic border-l-2 border-amber-300 pl-3 mb-6">
+    Cifras preliminares: calculadas desde operaciones, no desde el libro mayor (se corrige en la siguiente fase).
+  </p>
+);
+
 export default function ContabilidadPage() {
   const [activeTab, setActiveTab] = useState<string>('plan');
-  const [fechaInicio, setFechaInicio] = useState(
-    new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().split('T')[0]
-  );
-  const [fechaFin, setFechaFin] = useState(new Date().toISOString().split('T')[0]);
-  const [fechaCorte, setFechaCorte] = useState(new Date().toISOString().split('T')[0]);
+  const [fechaInicio, setFechaInicio] = useState(firstDayOfMonthYMD());
+  const [fechaFin, setFechaFin] = useState(toLocalYMD());
+  const [fechaCorte, setFechaCorte] = useState(toLocalYMD());
   const [sucursalId, setSucursalId] = useState<string>('');
 
   const queryClient = useQueryClient();
@@ -46,25 +66,25 @@ export default function ContabilidadPage() {
     queryFn: () => getSucursales(false),
   });
 
-  const { data: planCuentas, isLoading: isLoadingPlan } = useQuery({
+  const { data: planCuentas, isLoading: isLoadingPlan, error: errorPlan } = useQuery({
     queryKey: ['plan-cuentas'],
     queryFn: getPlanCuentas,
     enabled: activeTab === 'plan',
   });
 
-  const { data: estadoResultados, isLoading: isLoadingResultados } = useQuery({
+  const { data: estadoResultados, isLoading: isLoadingResultados, error: errorResultados } = useQuery({
     queryKey: ['estado-resultados', fechaInicio, fechaFin, sucursalId],
     queryFn: () => getEstadoResultados(fechaInicio, fechaFin, sucursalId || undefined),
     enabled: activeTab === 'resultados',
   });
 
-  const { data: balanceGeneral, isLoading: isLoadingBalance } = useQuery({
+  const { data: balanceGeneral, isLoading: isLoadingBalance, error: errorBalance } = useQuery({
     queryKey: ['balance-general', fechaCorte, sucursalId],
     queryFn: () => getBalanceGeneral(fechaCorte, sucursalId || undefined),
     enabled: activeTab === 'balance',
   });
 
-  const { data: flujoEfectivo, isLoading: isLoadingFlujo } = useQuery({
+  const { data: flujoEfectivo, isLoading: isLoadingFlujo, error: errorFlujo } = useQuery({
     queryKey: ['flujo-efectivo', fechaInicio, fechaFin, sucursalId],
     queryFn: () => getFlujoEfectivo(fechaInicio, fechaFin, sucursalId || undefined),
     enabled: activeTab === 'flujo',
@@ -81,10 +101,8 @@ export default function ContabilidadPage() {
     }
   });
 
-  const formatBs = (num: number) => `Bs. ${num.toLocaleString('es-BO', { minimumFractionDigits: 2 })}`;
-
   const renderFiltros = (showRango: boolean, showCorte: boolean) => (
-    <div className="flex flex-wrap gap-4 items-end mb-6 p-4 bg-white rounded-2xl shadow-sm border border-gray-200">
+    <div className="print:hidden flex flex-wrap gap-4 items-end mb-6 p-4 bg-white rounded-2xl shadow-sm border border-gray-200">
       {showRango && (
         <>
           <div>
@@ -154,7 +172,7 @@ export default function ContabilidadPage() {
           <p className="text-sm text-gray-500 mt-1">Gestión contable y reportes financieros</p>
         </div>
         
-        {activeTab === 'plan' && (!planCuentas || planCuentas.length === 0) && (
+        {activeTab === 'plan' && !isLoadingPlan && !errorPlan && (!planCuentas || planCuentas.length === 0) && (
           <button 
             onClick={() => seedMutation.mutate()}
             disabled={seedMutation.isPending}
@@ -202,6 +220,8 @@ export default function ContabilidadPage() {
           <div className="overflow-y-auto flex-1 p-4">
             {isLoadingPlan ? (
               <p className="text-center text-gray-500 py-10">Cargando...</p>
+            ) : errorPlan ? (
+              <ErrorMsg error={errorPlan} />
             ) : (
               <table className="w-full text-left text-sm">
                 <thead>
@@ -247,6 +267,8 @@ export default function ContabilidadPage() {
           {renderFiltros(true, false)}
           {isLoadingResultados ? (
              <p className="text-center text-gray-500 py-10">Cargando...</p>
+          ) : errorResultados ? (
+            <ErrorMsg error={errorResultados} />
           ) : estadoResultados ? (
             <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-8 w-full mx-auto print:shadow-none print:border-none print:p-0">
               <h2 className="text-2xl font-black text-gray-900 text-center mb-6">Estado de Resultados</h2>
@@ -288,11 +310,11 @@ export default function ContabilidadPage() {
                 <div className="flex gap-4 mt-8 pt-6 border-t border-gray-100 justify-center">
                   <div className="bg-gray-50 px-4 py-2 rounded-xl border border-gray-200 flex flex-col items-center">
                     <span className="text-xs text-gray-500 font-bold uppercase mb-1">Margen Bruto</span>
-                    <span className="text-lg font-black text-gray-900">{(((estadoResultados.utilidad_bruta || 0) / (estadoResultados.ventas_netas || 1)) * 100).toFixed(2)}%</span>
+                    <span className="text-lg font-black text-gray-900">{fmtPct(estadoResultados.margen_bruto_pct, estadoResultados.utilidad_bruta, estadoResultados.ventas_netas)}</span>
                   </div>
                   <div className="bg-gray-50 px-4 py-2 rounded-xl border border-gray-200 flex flex-col items-center">
                     <span className="text-xs text-gray-500 font-bold uppercase mb-1">Margen Neto</span>
-                    <span className="text-lg font-black text-gray-900">{(((estadoResultados.utilidad_neta || 0) / (estadoResultados.ventas_netas || 1)) * 100).toFixed(2)}%</span>
+                    <span className="text-lg font-black text-gray-900">{fmtPct(estadoResultados.margen_neto_pct, estadoResultados.utilidad_neta, estadoResultados.ventas_netas)}</span>
                   </div>
                 </div>
               </div>
@@ -306,6 +328,8 @@ export default function ContabilidadPage() {
           {renderFiltros(false, true)}
           {isLoadingBalance ? (
              <p className="text-center text-gray-500 py-10">Cargando...</p>
+          ) : errorBalance ? (
+            <ErrorMsg error={errorBalance} />
           ) : balanceGeneral ? (
             <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-8 w-full mx-auto print:shadow-none print:border-none print:p-0">
               <div className="flex justify-between items-center mb-8">
@@ -315,6 +339,7 @@ export default function ContabilidadPage() {
                   Ecuación Contable: {balanceGeneral.ecuacion_contable_ok ? 'Cuadra' : 'No Cuadra'}
                 </div>
               </div>
+              <NotaPreliminar />
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-12">
                 <div>
@@ -379,9 +404,12 @@ export default function ContabilidadPage() {
           {renderFiltros(true, false)}
           {isLoadingFlujo ? (
              <p className="text-center text-gray-500 py-10">Cargando...</p>
+          ) : errorFlujo ? (
+            <ErrorMsg error={errorFlujo} />
           ) : flujoEfectivo ? (
             <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-8 w-full mx-auto print:shadow-none print:border-none print:p-0">
-              <h2 className="text-2xl font-black text-gray-900 text-center mb-8">Estado de Flujo de Efectivo</h2>
+              <h2 className="text-2xl font-black text-gray-900 text-center mb-4">Estado de Flujo de Efectivo</h2>
+              <NotaPreliminar />
 
               <div className="space-y-8">
                 <div>
@@ -397,11 +425,11 @@ export default function ContabilidadPage() {
                     </div>
                     <div className="flex justify-between">
                       <span className="text-gray-600">Pagos a Proveedores</span>
-                      <span className="font-mono text-red-500">({formatBs(flujoEfectivo.operativas.pagos_proveedores)})</span>
+                      <span className="font-mono text-red-500">{formatBsParen(flujoEfectivo.operativas.pagos_proveedores)}</span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-gray-600">Gastos Operativos</span>
-                      <span className="font-mono text-red-500">({formatBs(flujoEfectivo.operativas.gastos_operativos)})</span>
+                      <span className="font-mono text-red-500">{formatBsParen(flujoEfectivo.operativas.gastos_operativos)}</span>
                     </div>
                     <div className="flex justify-between font-bold text-gray-900 pt-3 border-t border-gray-200 text-base">
                       <span>Flujo Neto Operativo</span>

@@ -3,21 +3,20 @@ import { useQuery } from '@tanstack/react-query';
 import { getAsientos, type AsientoContable } from '../../api/contabilidad';
 import { FileSpreadsheet, Loader2, Calendar, CheckCircle2, AlertCircle } from 'lucide-react';
 import Pagination from '../Pagination';
+import { formatBs, toLocalYMD, firstDayOfMonthYMD, sameCents } from '../../utils/contabilidad';
 
 export default function LibroDiarioTab() {
-  const [fechaInicio, setFechaInicio] = useState(
-    new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().split('T')[0]
-  );
-  const [fechaFin, setFechaFin] = useState(new Date().toISOString().split('T')[0]);
+  const [fechaInicio, setFechaInicio] = useState(firstDayOfMonthYMD());
+  const [fechaFin, setFechaFin] = useState(toLocalYMD());
   const [referenciaTipo, setReferenciaTipo] = useState<string>('TODOS');
   const [page, setPage] = useState(1);
   const LIMIT = 20;
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, error } = useQuery({
     queryKey: ['asientos-contables', fechaInicio, fechaFin, referenciaTipo, page],
     queryFn: () => getAsientos({
-      fecha_inicio: fechaInicio ? `${fechaInicio}T00:00:00Z` : undefined,
-      fecha_fin: fechaFin ? `${fechaFin}T23:59:59Z` : undefined,
+      fecha_inicio: fechaInicio || undefined,
+      fecha_fin: fechaFin || undefined,
       referencia_tipo: referenciaTipo === 'TODOS' ? undefined : referenciaTipo,
       page,
       limit: LIMIT
@@ -27,8 +26,6 @@ export default function LibroDiarioTab() {
   const asientos = data?.items || [];
   const totalPages = data?.pages || 1;
   const totalItems = data?.total || 0;
-
-  const formatBs = (num: number) => `Bs. ${num.toLocaleString('es-BO', { minimumFractionDigits: 2 })}`;
 
   const formatFecha = (isoStr: string) => {
     try {
@@ -42,7 +39,7 @@ export default function LibroDiarioTab() {
   return (
     <div className="space-y-6">
       {/* Filtros */}
-      <div className="flex flex-wrap gap-4 items-end p-4 bg-white rounded-2xl shadow-sm border border-gray-200">
+      <div className="print:hidden flex flex-wrap gap-4 items-end p-4 bg-white rounded-2xl shadow-sm border border-gray-200">
         <div>
           <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Fecha Inicio</label>
           <div className="relative">
@@ -89,6 +86,11 @@ export default function LibroDiarioTab() {
             <Loader2 className="w-8 h-8 animate-spin mx-auto text-indigo-600 mb-2" />
             <p className="text-sm text-gray-500">Cargando libro diario y asientos contables...</p>
           </div>
+        ) : error ? (
+          <div className="p-16 text-center bg-red-50 rounded-2xl border border-red-200 text-red-600">
+            <p className="font-bold">No se pudo cargar el libro diario</p>
+            <p className="text-sm mt-1">{error instanceof Error ? error.message : 'Intenta nuevamente.'}</p>
+          </div>
         ) : asientos.length === 0 ? (
           <div className="p-16 text-center bg-white rounded-2xl border border-gray-200">
             <FileSpreadsheet className="w-12 h-12 mx-auto text-gray-300 mb-2" />
@@ -97,7 +99,7 @@ export default function LibroDiarioTab() {
           </div>
         ) : (
           asientos.map((asiento: AsientoContable) => {
-            const cuadrado = Math.abs(asiento.total_debe - asiento.total_haber) < 0.01;
+            const cuadrado = sameCents(asiento.total_debe, asiento.total_haber);
 
             return (
               <div key={asiento.id} className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
