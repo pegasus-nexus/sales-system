@@ -8,6 +8,7 @@ import { useAuthStore } from '../../store/authStore';
 import ViewSearchModal from '../ViewSearchModal';
 import WhatsNewModal from '../WhatsNewModal';
 import ImpersonationBanner from '../ImpersonationBanner';
+import { AppMenuBar } from '../launchpad/AppMenuBar';
 
 interface Props {
     children: React.ReactNode;
@@ -16,12 +17,18 @@ interface Props {
 export const BranchWorkspaceLayout: React.FC<Props> = ({ children }) => {
     const location = useLocation();
     const navigate = useNavigate();
-    const { logout } = useAuthStore();
-    const { syncWithRoute } = useBranchTabStore();
+    const { logout, user } = useAuthStore();
+    const { syncWithRoute, bindOwner } = useBranchTabStore();
 
     const [searchModalOpen, setSearchModalOpen] = useState(false);
     const [whatsNewOpen, setWhatsNewOpen] = useState(false);
     const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+
+    // Pestañas guardadas por usuario+tenant: otro usuario en este navegador no las hereda
+    const ownerKey = `${user?.tenant_id ?? ''}:${user?._id ?? ''}`;
+    useEffect(() => {
+        bindOwner(ownerKey);
+    }, [ownerKey, bindOwner]);
 
     // Sincronizar ruta actual con la barra de pestañas
     useEffect(() => {
@@ -61,6 +68,8 @@ export const BranchWorkspaceLayout: React.FC<Props> = ({ children }) => {
             />
 
             {/* Main Canvas (100% de la pantalla sin sidebar abrumador) */}
+            {!isLauncherPath && <AppMenuBar />}
+
             <main className="flex-1 w-full min-h-0 relative overflow-hidden bg-[#0c0f17]">
                 <div
                     className={`h-full w-full overflow-y-auto custom-scrollbar ${

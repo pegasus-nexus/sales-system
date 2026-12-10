@@ -14,7 +14,7 @@ import {
     Activity
 } from 'lucide-react';
 import { useMatrizTabStore, type MatrizTabItem } from './matrizTabStore';
-import { MATRIZ_APPS } from './matrizApps';
+import { getAppById } from '../../navigation/navAccess';
 import { useAuthStore } from '../../store/authStore';
 
 interface Props {
@@ -98,12 +98,8 @@ export const MatrizBrowserBar: React.FC<Props> = ({
                 {/* Lista de Pestañas Abiertas */}
                 <div className="flex items-center gap-1.5 min-w-0">
                     {tabs.map(tab => {
-                        const appDef = MATRIZ_APPS.find(a => a.id === tab.id);
-                        const Icon = appDef?.icon || Activity;
-                        const fullLocation = location.search ? `${location.pathname}${location.search}` : location.pathname;
-                        const isActive =
-                            !isLauncherActive &&
-                            (activeTabId === tab.id || fullLocation === tab.path || location.pathname === tab.path.split('?')[0]);
+                        const Icon = getAppById(tab.id)?.icon || Activity;
+                        const isActive = !isLauncherActive && activeTabId === tab.id;
 
                         return (
                             <div
@@ -213,13 +209,9 @@ export const MatrizBrowserBar: React.FC<Props> = ({
                             >
                                 <div className="flex items-center gap-2">
                                     <LayoutTemplate size={14} className="text-indigo-400" />
-                                    <span>Modo Ventanas / Pestañas</span>
+                                    <span>Cambiar a vista clásica</span>
                                 </div>
-                                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                                    isWorkspaceMode ? 'bg-indigo-600 text-white' : 'bg-white/10 text-gray-400'
-                                }`}>
-                                    {isWorkspaceMode ? 'Activo' : 'Clásico'}
-                                </span>
+                                <span className="text-[10px] text-gray-500">menú lateral</span>
                             </button>
 
                             {/* Configuración Rápida */}

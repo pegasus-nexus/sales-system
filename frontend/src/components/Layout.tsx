@@ -1,15 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import {
-    User as UserIcon, Camera, Check, Loader2,
-    LayoutDashboard, Wallet, ShoppingBag, LogOut, Calculator,
-    Tag, Store, Package, ClipboardList, Warehouse, Users, Globe,
-    Menu, Percent, RotateCcw, X, QrCode, BarChart3, Banknote, Truck, Settings, Building, Layers,
-    Briefcase, ChevronDown, TrendingUp, FileText, DollarSign, Clock, Ban, Scale, Shield, Activity, HeartPulse, KeyRound, Lock, Eye, EyeOff, ShoppingCart, History, BookOpen, MessageSquare,
-    Bell
+    User as UserIcon, Camera, Check, Loader2, LogOut, Users, Menu, X, Building, Layers, ChevronDown, Activity, HeartPulse, KeyRound, Lock, Eye, EyeOff, Bell,
 } from 'lucide-react';
 import { Link, useLocation, useNavigate, Navigate } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
-import { hasMomentosTaboada } from '../utils/tenantModules';
+import { getSidebarSections } from '../navigation/navAccess';
+import { computeHistoricoAccess } from '../navigation/useNavContext';
+import type { NavContext } from '../navigation/navTypes';
 import { useLocalStorage } from 'usehooks-ts';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
@@ -91,23 +88,33 @@ function TrialWarningBanner() {
     return null;
 }
 
+/**
+ * Elige la vista: Apps (launchpad con pestañas) o clásica (menú lateral).
+ * Solo decide; cada vista es su propio componente para que cambiar de vista
+ * en caliente no altere el orden de hooks.
+ */
 export default function Layout({ children }: LayoutProps) {
-    const location = useLocation();
-    const { logout, user, role, hasFeature, modulos_activos } = useAuthStore();
+    const role = useAuthStore(state => state.role);
+    const isMatrizWorkspaceEnabled = useMatrizTabStore(state => state.isWorkspaceMode);
+    const isBranchWorkspaceEnabled = useBranchTabStore(state => state.isWorkspaceMode);
 
     if (role === 'CATALOGO_MERCHANT') {
         return <Navigate to="/catalogo/admin" replace />;
     }
-
-    const isMatrizWorkspaceEnabled = useMatrizTabStore(state => state.isWorkspaceMode);
     if (['ADMIN_MATRIZ', 'ADMIN'].includes(role ?? '') && isMatrizWorkspaceEnabled) {
         return <MatrizWorkspaceLayout>{children}</MatrizWorkspaceLayout>;
     }
-
-    const isBranchWorkspaceEnabled = useBranchTabStore(state => state.isWorkspaceMode);
     if (role === 'ADMIN_SUCURSAL' && isBranchWorkspaceEnabled) {
         return <BranchWorkspaceLayout>{children}</BranchWorkspaceLayout>;
     }
+    return <ClassicLayout>{children}</ClassicLayout>;
+}
+
+function ClassicLayout({ children }: LayoutProps) {
+    const location = useLocation();
+    const { logout, user, role, hasFeature, modulos_activos } = useAuthStore();
+    const isMatrizWorkspaceEnabled = useMatrizTabStore(state => state.isWorkspaceMode);
+    const isBranchWorkspaceEnabled = useBranchTabStore(state => state.isWorkspaceMode);
     const impersonationChain = useAuthStore(state => state.impersonationChain) || [];
     const originalToken = useAuthStore(state => state.originalToken);
     const isImpersonating = impersonationChain.length > 0 || Boolean(originalToken);
@@ -318,142 +325,33 @@ export default function Layout({ children }: LayoutProps) {
         }
 
         const userSucursal = sucursales.find(s => s._id === user?.sucursal_id);
-        const sucursalName = (userSucursal?.nombre || user?.sucursal_nombre || '').toLowerCase();
-        const userText = `${user?.username || ''} ${user?.email || ''} ${user?.full_name || ''} ${sucursalName}`.toLowerCase();
-        const isSupermercado = Boolean(
-            userText.includes('supermercado') ||
-            userText.includes('super') ||
-            sucursalName.includes('super') ||
-            sucursalName.includes('mercado')
-        );
-        const hasHistoricoAccess = Boolean(
-            ['SUPERADMIN', 'ADMIN_MATRIZ', 'ADMIN'].includes(role || '') ||
-            user?.permisos_especiales?.includes('INGRESO_HISTORICO_INVENTARIO') ||
-            isSupermercado
-        );
+        const navCtx: NavContext = {
+            role,
+            hasFeature,
+            modulosActivos: modulos_activos || [],
+            hasHistoricoAccess: computeHistoricoAccess({
+                role,
+                username: user?.username,
+                email: user?.email,
+                fullName: user?.full_name,
+                sucursalName: userSucursal?.nombre || user?.sucursal_nombre,
+                permisosEspeciales: user?.permisos_especiales,
+            }),
+        };
 
-        const isTaboada = hasMomentosTaboada(role, modulos_activos);
-
-        const rawGroups: NavGroup[] = [
-            {
-                groupKey: 'dashboard',
-                title: 'Principal',
-                icon: LayoutDashboard,
-                items: [
-                    { icon: LayoutDashboard, label: 'Dashboard', path: '/dashboard', feature: null, roles: ['ADMIN_MATRIZ', 'ADMIN'] },
-                    { icon: LayoutDashboard, label: 'Dashboard', path: '/dashboard-sucursal', feature: null, roles: ['ADMIN_SUCURSAL'] },
-                ]
-            },
-            {
-                groupKey: 'analitica_reportes',
-                title: 'Analítica & Reportes',
-                icon: BarChart3,
-                items: [
-                    { icon: BarChart3, label: 'Panel General BI', path: '/reportes?tab=bi', feature: null, roles: ['ADMIN_MATRIZ', 'ADMIN', 'SUPERADMIN'] },
-                    { icon: TrendingUp, label: 'Evolución Mensual (MoM)', path: '/reportes?tab=evolucion_mensual', feature: null, roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'SUPERADMIN'] },
-                    { icon: Store, label: 'Rendimiento Sucursales', path: '/reportes?tab=sucursales', feature: null, roles: ['ADMIN_MATRIZ', 'ADMIN', 'SUPERADMIN'] },
-                    { icon: FileText, label: 'Reporte de Jornada', path: '/reportes?tab=daily', feature: null, roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'SUPERADMIN'] },
-                    { icon: DollarSign, label: 'Finanzas y Márgenes', path: '/reportes?tab=finanzas', feature: null, roles: ['ADMIN_MATRIZ', 'ADMIN', 'SUPERADMIN'] },
-                    { icon: Scale, label: 'Auditoría', path: '/reportes?tab=conciliacion', feature: null, roles: ['ADMIN_MATRIZ', 'ADMIN', 'SUPERADMIN'] },
-                    { icon: Wallet, label: 'Reporte de Gastos', path: '/reportes?tab=gastos', feature: null, roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'SUPERADMIN'] },
-                    { icon: Clock, label: 'Ventas por Hora', path: '/reportes?tab=hourly', feature: null, roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'SUPERADMIN'] },
-                    { icon: Wallet, label: 'Ventas por Caja', path: '/reportes?tab=caja_ventas', feature: null, roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'SUPERADMIN'] },
-                    { icon: Package, label: 'Inventario Valorado', path: '/reportes?tab=inventario_valorado', feature: null, roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'SUPERADMIN'] },
-                    { icon: Users, label: 'Desempeño Staff', path: '/reportes?tab=staff', feature: null, roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'SUPERADMIN'] },
-                    { icon: BarChart3, label: 'Matriz de Ventas', path: '/reportes?tab=matrix', feature: null, roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'SUPERADMIN'] },
-                    { icon: TrendingUp, label: 'Tendencias', path: '/reportes?tab=tendencias', feature: null, roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'SUPERADMIN'] },
-                    { icon: BarChart3, label: 'Estadísticas de Producto', path: '/reportes?tab=product_stats', feature: null, roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'SUPERADMIN'] },
-                    { icon: Store, label: 'Cartera de Productos', path: '/reportes?tab=matriz_bcg', feature: null, roles: ['ADMIN_MATRIZ', 'ADMIN', 'SUPERADMIN'] },
-                    { icon: Ban, label: 'Anulaciones', path: '/reportes?tab=anulaciones', feature: null, roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'SUPERADMIN'] },
-                    { icon: Users, label: 'Compras por Cliente', path: '/reportes?tab=compras_cliente', feature: null, roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'SUPERADMIN'] },
-                ]
-            },
-            {
-                groupKey: 'ventas_caja',
-                title: 'Ventas & Caja',
-                icon: ShoppingBag,
-                items: [
-                    { icon: ShoppingBag, label: 'POS (Punto de Venta)', path: '/pos', feature: 'VENTAS', roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'CAJERO', 'USER', 'SUPERVISOR', 'VENDEDOR'] },
-                    { icon: RotateCcw, label: 'Ventas', path: '/ventas', feature: 'VENTAS', roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'USER', 'SUPERVISOR', 'VENDEDOR', 'FACTURADOR', 'CAJERO'] },
-                    { icon: Wallet, label: 'Caja', path: '/caja', feature: 'CAJA', roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'CAJERO', 'USER', 'SUPERVISOR', 'VENDEDOR'] },
-                    { icon: Banknote, label: 'Créditos', path: '/creditos', feature: 'CREDITOS', roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'USER', 'SUPERVISOR', 'VENDEDOR', 'CAJERO'] },
-                    { icon: FileText, label: 'Cotizaciones (B2B)', path: '/cotizaciones', feature: 'COTIZACIONES', roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'USER', 'SUPERVISOR', 'VENDEDOR', 'CAJERO'] },
-                    { icon: MessageSquare, label: 'WhatsApp', path: '/whatsapp', feature: null, roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'USER', 'SUPERVISOR', 'VENDEDOR', 'CAJERO', 'SUPERADMIN'] },
-                    ...(isTaboada ? [{ icon: Sparkles, label: 'Momentos Taboada', path: '/momentos-taboada', feature: null, roles: ['ADMIN_MATRIZ', 'ADMIN', 'SUPERADMIN', 'ADMIN_SUCURSAL', 'CAJERO', 'VENDEDOR', 'SUPERVISOR'] }] : []),
-                ]
-            },
-            {
-                groupKey: 'inventario_productos',
-                title: 'Inventario & Productos',
-                icon: Package,
-                items: [
-                    { icon: Package, label: 'Catálogo', path: '/catalogo', feature: 'INVENTARIO', roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'USER', 'SUPERVISOR', 'VENDEDOR'] },
-                    { icon: Calculator, label: 'Simulador de Márgenes', path: '/calculadora-margenes', feature: 'INVENTARIO', roles: ['ADMIN_MATRIZ', 'ADMIN', 'SUPERADMIN'] },
-                    { icon: Warehouse, label: 'Inventario', path: '/inventario', feature: 'INVENTARIO', roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'USER', 'SUPERVISOR', 'VENDEDOR', 'CAJERO'] },
-                    { icon: ClipboardList, label: 'Conteo Fisico', path: '/auditoria-inventario', feature: 'INVENTARIO', roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'SUPERVISOR', 'CAJERO'] },
-                    { icon: Tag, label: 'Categorías', path: '/categories', feature: 'INVENTARIO', roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL'] },
-                    { icon: Truck, label: 'Traslados', path: '/traslados', feature: 'INVENTARIO', roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'SUPERVISOR', 'VENDEDOR', 'CAJERO'] },
-                    { icon: ClipboardList, label: 'Pedidos Internos', path: '/pedidos', feature: 'PEDIDOS_INTERNOS', roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'SUPERVISOR', 'VENDEDOR', 'CAJERO'] },
-                    { icon: Package, label: 'Pedidos Compra', path: '/compras/pedidos', feature: 'INVENTARIO', roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'SUPERVISOR'] },
-                    { icon: ShoppingCart, label: 'Ingresar Compra', path: '/compras/recepciones', feature: 'INVENTARIO', roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'SUPERVISOR', 'CAJERO'] },
-                    { icon: History, label: 'Ingreso Histórico', path: '/compras/historico', feature: 'INVENTARIO', roles: hasHistoricoAccess ? ['SUPERADMIN', 'ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'CAJERO', 'VENDEDOR', 'FACTURADOR', 'SUPERVISOR', 'USER'] : ['SUPERADMIN', 'ADMIN_MATRIZ', 'ADMIN'] },
-                    { icon: ClipboardList, label: 'Historial Ingresos', path: '/compras/historial', feature: 'INVENTARIO', roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'SUPERVISOR', 'CAJERO'] },
-                    { icon: Percent, label: 'Descuentos', path: '/descuentos', feature: null, roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL'] },
-                    { icon: Tag, label: 'Solicitudes Precio', path: '/solicitudes-precio', feature: 'LISTAS_PRECIOS', roles: ['ADMIN_MATRIZ', 'ADMIN'] },
-                ]
-            },
-            {
-                groupKey: 'pagina_web',
-                title: 'Página Web',
-                icon: Globe,
-                items: [
-                    { icon: Globe, label: 'Configuración Web', path: '/web-config', feature: 'INVENTARIO', roles: ['ADMIN_MATRIZ', 'ADMIN'] },
-                    { icon: Globe, label: 'Catálogo Web', path: '/catalogo-web', feature: 'INVENTARIO', roles: ['ADMIN_MATRIZ', 'ADMIN'] },
-                    { icon: Globe, label: 'Premios Web', path: '/premios-web', feature: 'INVENTARIO', roles: ['ADMIN_MATRIZ', 'ADMIN'] },
-                ]
-            },
-            {
-                groupKey: 'gestion_contactos',
-                title: 'Gestión & Contactos',
-                icon: Users,
-                items: [
-                    { icon: Store, label: 'Sucursales', path: '/sucursales', feature: 'MULTI_SUCURSAL', roles: ['ADMIN_MATRIZ', 'ADMIN'] },
-                    { icon: Users, label: 'Personal', path: '/usuarios', feature: null, roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'SUPERVISOR'] },
-                    { icon: Users, label: 'Clientes', path: '/clientes', feature: null, roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'USER', 'SUPERVISOR', 'VENDEDOR'] },
-                    { icon: Briefcase, label: 'Proveedores', path: '/proveedores', feature: null, roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'SUPERVISOR'] },
-                    { icon: QrCode, label: 'Control QR', path: '/qr-control', feature: 'CONTROL_QR', roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'CAJERO', 'USER', 'SUPERVISOR'] },
-                ]
-            },
-            {
-                groupKey: 'contabilidad',
-                title: 'Contabilidad',
-                icon: BookOpen,
-                items: [
-                    { icon: BookOpen, label: 'Contabilidad', path: '/contabilidad', feature: null, roles: ['ADMIN_MATRIZ', 'ADMIN', 'SUPERADMIN'] }
-                ]
-            },
-            {
-                groupKey: 'sistema',
-                title: 'Sistema & Auditoría',
-                icon: Settings,
-                items: [
-                    { icon: Users, label: 'Comunidad', path: '/comunidad', feature: null, roles: ['ADMIN_MATRIZ', 'ADMIN', 'SUPERADMIN', 'CAJERO', 'VENDEDOR', 'SUPERVISOR'] },
-                    { icon: Settings, label: 'Configuración', path: '/configuracion', feature: null, roles: ['ADMIN_MATRIZ', 'ADMIN'] },
-                    { icon: Shield, label: 'Auditoría', path: '/auditoria', feature: null, roles: ['ADMIN_MATRIZ', 'ADMIN', 'SUPERADMIN'] },
-                ]
-            }
-        ];
-
-        return rawGroups.map(group => {
-            const filteredItems = group.items.filter(item => {
-                if (!item.roles.includes(role ?? '')) return false;
-                if (['/pos', '/ventas', '/caja', '/inventario', '/pedidos', '/traslados', '/creditos', '/qr-control'].includes(item.path)) {
-                    return true;
-                }
-                return !item.feature || hasFeature(item.feature);
-            });
-            return { ...group, items: filteredItems };
-        }).filter(group => group.items.length > 0);
+        // Fuente única: src/navigation/navMenus.ts (la misma del launcher y Ctrl+K).
+        return getSidebarSections(navCtx).map(section => ({
+            groupKey: section.key,
+            title: section.title,
+            icon: section.icon,
+            items: section.items.map(item => ({
+                icon: item.icon,
+                label: item.label,
+                path: item.path,
+                feature: item.feature ?? null,
+                roles: item.roles,
+            })),
+        }));
     };
 
     const navGroups = getNavGroups();
@@ -624,7 +522,29 @@ export default function Layout({ children }: LayoutProps) {
                                 )}
                             </div>
                         </button>
-                        <button 
+                        {/* Cambiar a la vista Apps (launchpad). La vuelta a la clásica está en el menú de usuario de esa vista. */}
+                        {['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL'].includes(role ?? '') && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    const store = role === 'ADMIN_SUCURSAL' ? useBranchTabStore : useMatrizTabStore;
+                                    store.getState().setWorkspaceMode(true);
+                                    navigate('/apps');
+                                }}
+                                title={isCollapsed ? 'Cambiar a vista Apps' : 'Usar la vista Apps (launchpad), como en Odoo'}
+                                className={cn(
+                                    "flex items-center gap-2.5 px-3 py-2 rounded-xl transition-all duration-200 text-xs font-semibold group cursor-pointer text-gray-400 hover:text-white hover:bg-white/5",
+                                    isCollapsed ? "justify-center px-0 py-2.5" : ""
+                                )}
+                            >
+                                <LayoutGrid size={16} className="shrink-0 text-gray-400 group-hover:text-indigo-300 transition-colors" />
+                                <div className={cn("overflow-hidden transition-all duration-300 flex items-center flex-1", isCollapsed ? "w-0 opacity-0 hidden" : "w-auto opacity-100")}>
+                                    <span className="whitespace-nowrap">Cambiar a vista Apps</span>
+                                </div>
+                            </button>
+                        )}
+
+                        <button
                             onClick={() => openProfileModal('profile')}
                             title={isCollapsed ? (user?.full_name || user?.username || 'Mi Perfil') : 'Personalizar mi perfil y contraseña'}
                             className={cn(
@@ -1104,8 +1024,8 @@ export default function Layout({ children }: LayoutProps) {
                                         {['ADMIN_MATRIZ', 'ADMIN'].includes(role ?? '') && (
                                             <div className="p-3 bg-indigo-50/70 rounded-xl border border-indigo-100 flex items-center justify-between">
                                                 <div>
-                                                    <span className="block text-xs font-bold text-indigo-950">Modo Ventanas / Pestañas</span>
-                                                    <span className="block text-[11px] text-indigo-700">Espacio de trabajo multitarea tipo OS para Matriz</span>
+                                                    <span className="block text-xs font-bold text-indigo-950">Vista Apps (launchpad)</span>
+                                                    <span className="block text-[11px] text-indigo-700">Apps y pestañas como Odoo; desactívala para usar el menú lateral clásico</span>
                                                 </div>
                                                 <button
                                                     type="button"
@@ -1124,8 +1044,8 @@ export default function Layout({ children }: LayoutProps) {
                                         {role === 'ADMIN_SUCURSAL' && (
                                             <div className="p-3 bg-purple-50/70 rounded-xl border border-purple-100 flex items-center justify-between">
                                                 <div>
-                                                    <span className="block text-xs font-bold text-purple-950">Modo Pestañas Odoo</span>
-                                                    <span className="block text-[11px] text-purple-700">Espacio de trabajo multitarea sin barra lateral</span>
+                                                    <span className="block text-xs font-bold text-purple-950">Vista Apps (launchpad)</span>
+                                                    <span className="block text-[11px] text-purple-700">Apps y pestañas como Odoo; desactívala para usar el menú lateral clásico</span>
                                                 </div>
                                                 <button
                                                     type="button"

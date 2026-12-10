@@ -1,16 +1,15 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-    Search, Wallet, ShoppingBag, RotateCcw,
-    Tag, Store, Package, ClipboardList, Warehouse, Users,
-    Percent, QrCode, BarChart3, Banknote, Truck, Settings, Shield,
-    Briefcase, TrendingUp, X, Sparkles, ArrowRight, User as UserIcon, Loader2, MessageSquare, Bell
+    Search, Package, X, Sparkles, ArrowRight, User as UserIcon, Loader2,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { getProducts, getClientes } from '../api/api';
 import type { Product, Cliente } from '../api/types';
-import { useAuthStore } from '../store/authStore';
-import { MODULO_MOMENTOS_TABOADA, hasCustomModule } from '../utils/tenantModules';
+import { useNavContext } from '../navigation/useNavContext';
+import { getAppById, getVisibleMenus } from '../navigation/navAccess';
+
+const normalize = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 
 interface ViewItem {
     id: string;
@@ -19,14 +18,10 @@ interface ViewItem {
     path: string;
     icon: React.ElementType;
     keywords: string[];
-    roles?: string[];
-    /** Módulo a medida requerido (Tenant.modulos_activos). */
-    modulo?: string;
 }
 
 export default function ViewSearchModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
     const navigate = useNavigate();
-    const { role, modulos_activos } = useAuthStore();
     const [query, setQuery] = useState('');
     const [selectedIndex, setSelectedIndex] = useState(0);
     const inputRef = useRef<HTMLInputElement>(null);
@@ -36,52 +31,26 @@ export default function ViewSearchModal({ isOpen, onClose }: { isOpen: boolean; 
     const [liveClients, setLiveClients] = useState<Cliente[]>([]);
     const [searchingEntities, setSearchingEntities] = useState(false);
 
-    const ALL_VIEWS: ViewItem[] = [
-        // Ventas & Operaciones
-        { id: 'pos', title: 'Punto de Venta (POS)', category: 'Ventas & Caja', path: '/pos', icon: ShoppingBag, keywords: ['pos', 'vender', 'caja pos', 'cajero', 'punto de venta', 'ticket'] },
-        { id: 'ventas', title: 'Historial de Ventas', category: 'Ventas & Caja', path: '/ventas', icon: RotateCcw, keywords: ['ventas', 'historial', 'tickets', 'facturas', 'facturador', 'anulaciones'] },
-        { id: 'caja', title: 'Caja & Arqueo', category: 'Ventas & Caja', path: '/caja', icon: Wallet, keywords: ['caja', 'arqueo', 'abrir caja', 'cerrar caja', 'gastos', 'movimientos', 'efectivo'] },
-        { id: 'creditos', title: 'Créditos & Cobranzas', category: 'Ventas & Caja', path: '/creditos', icon: Banknote, keywords: ['creditos', 'deuda', 'cobro', 'cuotas', 'pagos', 'cobranza', 'settle due'] },
-        { id: 'whatsapp', title: 'WhatsApp Nexus', category: 'Ventas & Caja', path: '/whatsapp', icon: MessageSquare, keywords: ['whatsapp', 'mensajes', 'comprobantes', 'plantillas', 'notificaciones', 'chat'] },
-        { id: 'momentos-taboada', title: 'Momentos Taboada (Campaña & Premios)', category: 'Ventas & Caja', path: '/momentos-taboada', modulo: MODULO_MOMENTOS_TABOADA, icon: Sparkles, keywords: ['momentos taboada', 'sellos', 'canjes', 'premios', 'tazas', 'fidelizacion', 'cartilla', 'taboada'] },
-        { id: 'recordatorios', title: 'Recordatorios & Incidencias', category: 'Operaciones & Control', path: '/recordatorios', icon: Bell, keywords: ['recordatorios', 'incidencias', 'tareas', 'fallas', 'pos', 'actividades', 'control', 'pendientes', 'alarmas'] },
-
-        // Inventario & Productos
-        { id: 'pedidos', title: 'Pedidos Internos (B2B)', category: 'Inventario & Logística', path: '/pedidos', icon: ClipboardList, keywords: ['pedidos', 'pedidos internos', 'solicitud stock', 'b2b', 'reposicion', 'despacho'] },
-        { id: 'inventario', title: 'Inventario & Stock', category: 'Inventario & Logística', path: '/inventario', icon: Warehouse, keywords: ['inventario', 'stock', 'almacen', 'existencias', 'ajuste', 'escaner', 'barcode'] },
-        { id: 'catalogo', title: 'Catálogo de Productos', category: 'Inventario & Logística', path: '/catalogo', icon: Package, keywords: ['catalogo', 'productos', 'precios', 'items', 'costos'] },
-        { id: 'traslados', title: 'Traslados de Inventario', category: 'Inventario & Logística', path: '/traslados', icon: Truck, keywords: ['traslados', 'mover stock', 'envio entre sucursales'] },
-        { id: 'categories', title: 'Categorías de Productos', category: 'Inventario & Logística', path: '/categories', icon: Tag, keywords: ['categorias', 'familias', 'grupos de productos'] },
-        { id: 'descuentos', title: 'Promociones & Descuentos', category: 'Inventario & Logística', path: '/descuentos', icon: Percent, keywords: ['descuentos', 'promociones', 'ofertas'] },
-
-        // Reportes & BI
-        { id: 'bi', title: 'Panel General BI', category: 'Reportes & Inteligencia', path: '/reportes?tab=bi', icon: BarChart3, keywords: ['bi', 'analitica', 'inteligencia', 'panel general', 'kpi', 'metricas'] },
-        { id: 'reportes_fin', title: 'Reportes Financieros', category: 'Reportes & Inteligencia', path: '/reportes?tab=financiero', icon: TrendingUp, keywords: ['reportes', 'finanzas', 'ganancias', 'margen', 'utilidad'] },
-        { id: 'reportes_diario', title: 'Reporte Diario', category: 'Reportes & Inteligencia', path: '/reportes?tab=diario', icon: TrendingUp, keywords: ['reporte diario', 'cierre del dia', 'resumen hoy'] },
-
-        // Gestión & Contactos
-        { id: 'sucursales', title: 'Gestión de Sucursales', category: 'Gestión & Contactos', path: '/sucursales', icon: Store, keywords: ['sucursales', 'locales', 'tiendas', 'matriz'] },
-        { id: 'usuarios', title: 'Usuarios & Personal', category: 'Gestión & Contactos', path: '/usuarios', icon: Users, keywords: ['usuarios', 'personal', 'empleados', 'cajeros', 'roles'] },
-        { id: 'clientes', title: 'Clientes', category: 'Gestión & Contactos', path: '/clientes', icon: Users, keywords: ['clientes', 'compradores', 'nit', 'razon social'] },
-        { id: 'proveedores', title: 'Proveedores', category: 'Gestión & Contactos', path: '/proveedores', icon: Briefcase, keywords: ['proveedores', 'compras', 'marcas'] },
-        { id: 'qr_control', title: 'Control QR & Pagos Digitales', category: 'Gestión & Contactos', path: '/qr-control', icon: QrCode, keywords: ['qr', 'banco', 'confirmacion qr', 'transferencias'] },
-
-        // Sistema
-        { id: 'comunidad', title: 'Comunidad', category: 'Sistema & Ajustes', path: '/comunidad', icon: Users, keywords: ['comunidad', 'red'] },
-        { id: 'configuracion', title: 'Configuración del Sistema', category: 'Sistema & Ajustes', path: '/configuracion', icon: Settings, keywords: ['configuracion', 'empresa', 'logo', 'ticket layout'] },
-        { id: 'auditoria', title: 'Auditoría & Historial de Cambios', category: 'Sistema & Ajustes', path: '/auditoria', icon: Shield, keywords: ['auditoria', 'logs', 'seguridad', 'cambios'] },
-    ];
+    const navCtx = useNavContext();
+    // Fuente única: todas las vistas que el usuario puede abrir (src/navigation/navMenus.ts).
+    const allViews = useMemo<ViewItem[]>(() => getVisibleMenus(navCtx).map(menu => ({
+        id: menu.id,
+        title: menu.label,
+        category: getAppById(menu.appId)?.title ?? '',
+        path: menu.path,
+        icon: menu.icon,
+        keywords: menu.keywords ?? [],
+    })), [navCtx]);
 
     const filteredViews = useMemo(() => {
-        const views = ALL_VIEWS.filter(item => !item.modulo || hasCustomModule(item.modulo, role, modulos_activos));
-        if (!query.trim()) return views.slice(0, 7);
-        const q = query.toLowerCase().trim();
-        return views.filter(item => 
-            item.title.toLowerCase().includes(q) ||
-            item.category.toLowerCase().includes(q) ||
-            item.keywords.some(k => k.toLowerCase().includes(q))
-        ).slice(0, 6);
-    }, [query, role, modulos_activos]);
+        if (!query.trim()) return allViews.slice(0, 7);
+        const q = normalize(query.trim());
+        return allViews.filter(item =>
+            normalize(item.title).includes(q) ||
+            normalize(item.category).includes(q) ||
+            item.keywords.some(k => normalize(k).includes(q))
+        ).slice(0, 8);
+    }, [query, allViews]);
 
     // Búsqueda en vivo de productos y clientes estilo Odoo 19 Command Palette
     useEffect(() => {

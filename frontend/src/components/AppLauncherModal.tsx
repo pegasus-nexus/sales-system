@@ -1,156 +1,21 @@
-import { useState, useEffect, type ElementType } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-    X, ShoppingCart, Package, BarChart3, Receipt,
-    Wallet, Users, Truck, Store, BookOpen, Settings,
-    Search, Sparkles, ArrowRight, Bell
+    X, Package, Search, Sparkles, ArrowRight,
 } from 'lucide-react';
-import { useAuthStore } from '../store/authStore';
+import { useNavContext } from '../navigation/useNavContext';
+import { getVisibleApps } from '../navigation/navAccess';
 
 interface AppLauncherModalProps {
     isOpen: boolean;
     onClose: () => void;
 }
 
-interface SystemApp {
-    id: string;
-    title: string;
-    description: string;
-    path: string;
-    icon: ElementType;
-    color: string;
-    bgColor: string;
-    roles?: string[];
-    feature?: string;
-    badge?: string;
-}
-
-const SYSTEM_APPS: SystemApp[] = [
-    {
-        id: 'pos',
-        title: 'Punto de Venta',
-        description: 'Ventas en vivo, cobro QR, efectivo y emisión de tickets',
-        path: '/pos',
-        icon: ShoppingCart,
-        color: 'text-emerald-500',
-        bgColor: 'bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/20',
-        badge: 'En vivo',
-        roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'CAJERO', 'USER', 'SUPERVISOR', 'VENDEDOR'],
-        feature: 'VENTAS',
-    },
-    {
-        id: 'inventario',
-        title: 'Inventario & Stock',
-        description: 'Control de almacenes, existencias, traslados y mermas',
-        path: '/inventario',
-        icon: Package,
-        color: 'text-indigo-500',
-        bgColor: 'bg-indigo-500/10 hover:bg-indigo-500/20 border-indigo-500/20',
-        roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'USER', 'SUPERVISOR', 'VENDEDOR', 'CAJERO'],
-        feature: 'INVENTARIO',
-    },
-    {
-        id: 'bi',
-        title: 'Inteligencia & BI',
-        description: 'Métricas C-Level, analítica multi-sucursal y proyecciones',
-        path: '/reportes?tab=bi',
-        icon: BarChart3,
-        color: 'text-purple-500',
-        bgColor: 'bg-purple-500/10 hover:bg-purple-500/20 border-purple-500/20',
-        badge: 'C-Level',
-        roles: ['ADMIN_MATRIZ', 'ADMIN', 'SUPERADMIN'],
-    },
-    {
-        id: 'ventas',
-        title: 'Ventas & Órdenes',
-        description: 'Historial de ventas, cotizaciones y pedidos',
-        path: '/ventas',
-        icon: Receipt,
-        color: 'text-blue-500',
-        bgColor: 'bg-blue-500/10 hover:bg-blue-500/20 border-blue-500/20',
-        roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'USER', 'SUPERVISOR', 'VENDEDOR', 'FACTURADOR', 'CAJERO'],
-        feature: 'VENTAS',
-    },
-    {
-        id: 'caja',
-        title: 'Caja & Arqueos',
-        description: 'Aperturas, cierres de turno, gastos y movimientos',
-        path: '/caja',
-        icon: Wallet,
-        color: 'text-amber-500',
-        bgColor: 'bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/20',
-        roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'CAJERO', 'USER', 'SUPERVISOR', 'VENDEDOR'],
-        feature: 'CAJA',
-    },
-    {
-        id: 'clientes',
-        title: 'Clientes & Créditos',
-        description: 'Directorio de clientes, cuentas corrientes y límites',
-        path: '/clientes',
-        icon: Users,
-        color: 'text-cyan-500',
-        bgColor: 'bg-cyan-500/10 hover:bg-cyan-500/20 border-cyan-500/20',
-        roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'USER', 'SUPERVISOR', 'VENDEDOR'],
-        feature: 'CLIENTES',
-    },
-    {
-        id: 'proveedores',
-        title: 'Proveedores & Compras',
-        description: 'Órdenes de compra, recepciones y cuentas por pagar',
-        path: '/proveedores',
-        icon: Truck,
-        color: 'text-orange-500',
-        bgColor: 'bg-orange-500/10 hover:bg-orange-500/20 border-orange-500/20',
-        roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'SUPERVISOR'],
-    },
-    {
-        id: 'sucursales',
-        title: 'Sucursales & Sedes',
-        description: 'Gestión de tiendas, administradores y puntos de venta',
-        path: '/sucursales',
-        icon: Store,
-        color: 'text-rose-500',
-        bgColor: 'bg-rose-500/10 hover:bg-rose-500/20 border-rose-500/20',
-        roles: ['ADMIN_MATRIZ', 'ADMIN', 'SUPERADMIN'],
-        feature: 'MULTI_SUCURSAL',
-    },
-    {
-        id: 'contabilidad',
-        title: 'Contabilidad',
-        description: 'Plan de cuentas, balance general y libro diario',
-        path: '/contabilidad',
-        icon: BookOpen,
-        color: 'text-teal-500',
-        bgColor: 'bg-teal-500/10 hover:bg-teal-500/20 border-teal-500/20',
-        roles: ['ADMIN_MATRIZ', 'ADMIN', 'SUPERADMIN'],
-    },
-    {
-        id: 'recordatorios',
-        title: 'Recordatorios',
-        description: 'Control de actividades, incidencias del personal y alertas',
-        path: '/recordatorios',
-        icon: Bell,
-        color: 'text-purple-500',
-        bgColor: 'bg-purple-500/10 hover:bg-purple-500/20 border-purple-500/20',
-        badge: 'Nuevo',
-        roles: ['ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL', 'CAJERO', 'USER', 'SUPERVISOR', 'VENDEDOR'],
-    },
-    {
-        id: 'configuracion',
-        title: 'Configuración',
-        description: 'Parámetros del tenant, branding, usuarios y permisos',
-        path: '/configuracion',
-        icon: Settings,
-        color: 'text-slate-400',
-        bgColor: 'bg-slate-500/10 hover:bg-slate-500/20 border-slate-500/20',
-        roles: ['ADMIN_MATRIZ', 'ADMIN', 'SUPERADMIN'],
-    },
-];
-
 export default function AppLauncherModal({ isOpen, onClose }: AppLauncherModalProps) {
     const navigate = useNavigate();
-    const { role, hasFeature } = useAuthStore();
+    const navCtx = useNavContext();
+    const apps = useMemo(() => getVisibleApps(navCtx), [navCtx]);
     const [searchQuery, setSearchQuery] = useState('');
 
     useEffect(() => {
@@ -165,20 +30,10 @@ export default function AppLauncherModal({ isOpen, onClose }: AppLauncherModalPr
 
     if (!isOpen) return null;
 
-    const filteredApps = SYSTEM_APPS.filter(app => {
-        if (app.roles && role && !app.roles.includes(role)) {
-            return false;
-        }
-        if (app.feature && !hasFeature(app.feature)) {
-            return false;
-        }
-        if (!searchQuery.trim()) return true;
-        const q = searchQuery.toLowerCase();
-        return (
-            app.title.toLowerCase().includes(q) ||
-            app.description.toLowerCase().includes(q)
-        );
-    });
+    const q = searchQuery.trim().toLowerCase();
+    const filteredApps = apps.filter(app => !q || [
+        app.title, app.description, ...app.menus.map(m => m.label),
+    ].some(t => t.toLowerCase().includes(q)));
 
     const handleSelectApp = (path: string) => {
         onClose();
@@ -255,9 +110,10 @@ export default function AppLauncherModal({ isOpen, onClose }: AppLauncherModalPr
                                 <button
                                     key={app.id}
                                     onClick={() => handleSelectApp(app.path)}
-                                    className={`group text-left p-4 rounded-2xl border transition-all duration-200 cursor-pointer flex items-start gap-3.5 relative overflow-hidden ${app.bgColor}`}
+                                    title={app.menus.map(m => m.label).join(' · ')}
+                                    className={`group text-left p-4 rounded-2xl border transition-all duration-200 cursor-pointer flex items-start gap-3.5 relative overflow-hidden bg-white/[0.03] hover:bg-white/[0.07] border-white/10`}
                                 >
-                                    <div className={`w-11 h-11 rounded-xl bg-black/40 border border-white/10 flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-110 ${app.color}`}>
+                                    <div className={`w-11 h-11 rounded-xl bg-gradient-to-br ${app.gradient} text-white flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-110`}>
                                         <Icon size={22} />
                                     </div>
                                     <div className="flex-1 min-w-0 pr-4">
