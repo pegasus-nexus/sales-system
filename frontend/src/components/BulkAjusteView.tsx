@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { getInventario, ajustarInventarioMasivo } from '../api/api';
-import { Search, Loader2, Plus, Minus, Trash2, Scale, PackageCheck, AlertCircle, ArrowLeft } from 'lucide-react';
+import { Search, Loader2, Plus, Minus, Trash2, Scale, PackageCheck, AlertCircle, ArrowLeft, MessageSquareText } from 'lucide-react';
 import { toast } from 'sonner';
 
 interface CartItem {
@@ -262,8 +262,9 @@ export default function BulkAjusteView({ sucursalId, almacenId, onSuccess, onCan
 
                 {cart.length > 0 && (
                     <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-100 space-y-4">
-                        <div>
-                            <label className="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1.5">
+                        <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl">
+                            <label className="flex items-center gap-1.5 text-[10px] font-bold text-amber-700 uppercase tracking-wider mb-1.5">
+                                <MessageSquareText size={13} />
                                 Justificación / Motivo General
                             </label>
                             <input 
@@ -271,7 +272,7 @@ export default function BulkAjusteView({ sucursalId, almacenId, onSuccess, onCan
                                 value={notasGenerales}
                                 onChange={e => setNotasGenerales(e.target.value)}
                                 placeholder="Ej. Llegada de almacén matriz, limpieza mensual..."
-                                className="w-full px-3 py-2.5 bg-gray-50 border border-gray-200 focus:bg-white focus:border-indigo-500 focus:ring-4 focus:ring-indigo-50 rounded-xl outline-none transition-all text-sm font-medium"
+                                className="w-full px-3 py-2.5 bg-white border-2 border-amber-300 focus:border-amber-500 focus:ring-4 focus:ring-amber-100 rounded-xl outline-none transition-all text-sm font-semibold text-amber-900 placeholder:text-amber-400/80 placeholder:font-medium"
                             />
                         </div>
                         <button 
