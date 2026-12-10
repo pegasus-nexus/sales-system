@@ -4,14 +4,14 @@ import re
 import secrets
 from datetime import UTC, datetime, timedelta
 
+from beanie import PydanticObjectId
 from fastapi import HTTPException, status
 
 from app.domain.models.account_token import AccountToken
 from app.domain.models.tenant import Tenant
 from app.domain.models.user import User, UserRole
 from app.infrastructure.auth import (
-    ACCESS_TOKEN_EXPIRE_MINUTES,
-    create_access_token,
+    create_access_token_for_user,
     get_password_hash,
     verify_password,
 )
@@ -75,6 +75,37 @@ def validate_password_not_repeated(
                 )
 
 
+async def generate_unique_username(base: str) -> str:
+    """
+    Devuelve un username libre en TODA la plataforma (no solo en una empresa),
+    comparando sin distinguir mayúsculas como lo hace el login.
+    """
+    clean = re.sub(r"[^a-z0-9._-]", "", base.strip().lower()) or "usuario"
+    candidate = clean
+    for _ in range(20):
+        taken = await User.find_one(
+            {"username": re.compile(f"^{re.escape(candidate)}$", re.IGNORECASE)}
+        )
+        if not taken:
+            return candidate
+        candidate = f"{clean}_{secrets.token_hex(3)}"
+    return f"{clean}_{secrets.token_hex(8)}"
+
+
+async def find_user_by_email_unambiguous(email: str) -> User | None:
+    """
+    El correo solo es único dentro de una empresa. Si varias cuentas lo comparten
+    no podemos saber a cuál aplicar la activación, así que se rechaza.
+    """
+    users = await User.find({"email": email}).limit(2).to_list()
+    if len(users) > 1:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Este correo está asociado a más de una cuenta. Contacta al administrador de tu empresa.",
+        )
+    return users[0] if users else None
+
+
 class AccountActivationService:
     """
     Servicio de Dominio / Aplicación para la gestión de onboarding y activación
@@ -94,7 +125,7 @@ class AccountActivationService:
         clean_business = business_name.strip() if business_name else ""
 
         # 1. Verificar si ya existe usuario activo y verificado con este correo
-        existing_user = await User.find_one({"email": clean_email})
+        existing_user = await find_user_by_email_unambiguous(clean_email)
         if (
             existing_user
             and existing_user.is_active
@@ -224,7 +255,16 @@ class AccountActivationService:
         token_doc = await AccountToken.find_one({"token_hash": token_hash})
 
         # 2. Localizar o aprovisionar usuario
-        user = await User.find_one({"email": clean_email})
+        # Si el token se emitió para una cuenta existente, se usa esa cuenta exacta.
+        if token_doc.user_id:
+            user = await User.get(PydanticObjectId(token_doc.user_id))
+            if user is None or (user.email or "").lower() != clean_email:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="El enlace de activación ya no corresponde a una cuenta válida.",
+                )
+        else:
+            user = await find_user_by_email_unambiguous(clean_email)
 
         if user:
             # Control estricto de contraseñas repetidas
@@ -261,13 +301,9 @@ class AccountActivationService:
 
             # Crear usuario principal ADMIN_MATRIZ
             new_hash = get_password_hash(password)
-            username = clean_email.split("@")[0].lower()
-            # Asegurar unicidad de username dentro del tenant
-            dup = await User.find_one(
-                {"tenant_id": tenant_id_str, "username": username}
-            )
-            if dup:
-                username = f"{username}_{secrets.token_hex(2)}"
+            # El username debe ser único en toda la plataforma: el login y los
+            # tokens antiguos lo usan para identificar al usuario.
+            username = await generate_unique_username(clean_email.split("@")[0])
 
             user = User(
                 username=username,
@@ -288,16 +324,7 @@ class AccountActivationService:
         await token_doc.save()
 
         # 4. Generar sesión JWT directa para login automático sin fricción
-        access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-        access_token = create_access_token(
-            data={
-                "sub": user.username,
-                "role": user.role,
-                "tenant_id": user.tenant_id,
-                "sucursal_id": user.sucursal_id,
-            },
-            expires_delta=access_token_expires,
-        )
+        access_token = create_access_token_for_user(user)
 
         return {
             "status": "success",

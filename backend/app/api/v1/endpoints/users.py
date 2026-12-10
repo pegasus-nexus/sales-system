@@ -4,6 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, EmailStr, ConfigDict, field_validator
 from app.domain.models.user import User, UserRole
 from app.domain.models.sucursal import Sucursal, TipoSucursal
+from app.application.services.account_policy import revoke_sessions
+from app.domain.models.user import USER_PRIVATE_FIELDS
 from app.infrastructure.auth import get_current_active_user, get_password_hash, require_roles
 
 router = APIRouter()
@@ -167,7 +169,7 @@ async def get_users(current_user: User = Depends(get_current_active_user)):
     return [format_user_response(u) for u in users]
 
 
-@router.post("/users/employee", response_model=User)
+@router.post("/users/employee", response_model=User, response_model_exclude=USER_PRIVATE_FIELDS)
 async def create_cajero(
     data: CajeroCreate,
     current_user: User = Depends(require_roles([UserRole.ADMIN_MATRIZ, UserRole.ADMIN_SUCURSAL]))
@@ -237,16 +239,16 @@ async def create_cajero(
 
 
 # Legacy /employees aliases kept for backward compatibility
-@router.get("/employees", response_model=List[User])
+@router.get("/employees", response_model=List[User], response_model_exclude=USER_PRIVATE_FIELDS)
 async def get_employees(current_user: User = Depends(get_current_active_user)):
     return await get_users(current_user)
 
 
-@router.post("/employees", response_model=User)
+@router.post("/employees", response_model=User, response_model_exclude=USER_PRIVATE_FIELDS)
 async def create_employee(data: CajeroCreate, current_user: User = Depends(require_roles([UserRole.ADMIN_MATRIZ, UserRole.ADMIN_SUCURSAL]))):
     return await create_cajero(data, current_user)
 
-@router.put("/users/{user_id}", response_model=User)
+@router.put("/users/{user_id}", response_model=User, response_model_exclude=USER_PRIVATE_FIELDS)
 async def update_employee(
     user_id: str,
     data: EmployeeUpdate,
@@ -287,6 +289,8 @@ async def update_employee(
             if await User.find_one({"email": re.compile(f"^{re.escape(email_lower)}$", re.IGNORECASE)}):
                 raise HTTPException(status_code=400, detail="El correo electrónico ya está registrado")
             target_user.email = email_lower
+            # Un correo puesto por el admin no está verificado por su titular.
+            target_user.is_email_verified = False
 
     if data.full_name is not None:
         target_user.full_name = data.full_name
@@ -296,6 +300,11 @@ async def update_employee(
         target_user.permisos_especiales = data.permisos_especiales
     if data.password:
         target_user.hashed_password = get_password_hash(data.password)
+        target_user.invitation_pending = False
+        target_user.failed_login_attempts = 0
+        target_user.locked_until = None
+        # Contraseña nueva: se cierran las sesiones abiertas con la anterior.
+        revoke_sessions(target_user)
         
     await target_user.save()
     from app.infrastructure.core.audit import log_audit
@@ -326,6 +335,8 @@ async def toggle_employee_status(
         
     target_user.is_active = is_active
     target_user.deleted_at = None if is_active else datetime.now(timezone.utc)
+    if not is_active:
+        revoke_sessions(target_user)
     await target_user.save()
     from app.infrastructure.core.audit import log_audit
     action = "ACTIVATE_USER" if is_active else "DEACTIVATE_USER"

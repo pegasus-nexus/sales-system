@@ -37,6 +37,14 @@ class User(Document, SoftDeleteMixin):
     permisos_especiales: List[str] = Field(default_factory=list)
     is_email_verified: bool = False
     password_history: List[str] = Field(default_factory=list)  # Hashes de contraseñas anteriores para evitar repetición
+    # Seguridad de sesión: al subir token_version se invalidan todos los JWT emitidos antes.
+    token_version: int = 0
+    password_changed_at: Optional[datetime] = None
+    # Bloqueo temporal por intentos fallidos (independiente de la IP).
+    failed_login_attempts: int = 0
+    locked_until: Optional[datetime] = None
+    # Cuenta creada por invitación cuyo titular aún no definió su contraseña.
+    invitation_pending: bool = False
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
     class Settings:
@@ -50,3 +58,13 @@ class User(Document, SoftDeleteMixin):
             ),
             IndexModel([("sucursal_id", 1)]),
         ]
+
+
+# Campos que nunca deben salir en una respuesta de la API.
+USER_PRIVATE_FIELDS = {
+    "hashed_password",
+    "password_history",
+    "token_version",
+    "failed_login_attempts",
+    "locked_until",
+}

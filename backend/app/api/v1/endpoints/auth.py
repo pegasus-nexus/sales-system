@@ -1,73 +1,60 @@
 import re
-from datetime import timedelta
 
 from beanie import PydanticObjectId
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel, Field, field_validator
 
+from app.application.services.account_activation_service import AccountActivationService
+from app.application.services.account_security_service import AccountSecurityService
+from app.application.services.login_service import LoginService
 from app.domain.models.tenant import Tenant
-from app.domain.models.user import User, UserRole
+from app.domain.models.user import USER_PRIVATE_FIELDS, User, UserRole
 from app.domain.schemas.auth import (
     CompleteActivationInput,
     CompleteActivationResponse,
     RequestActivationInput,
     VerifyTokenResponse,
 )
-from app.application.services.account_activation_service import (
-    AccountActivationService,
-    validate_password_not_repeated,
-)
 from app.infrastructure.auth import (
-    ACCESS_TOKEN_EXPIRE_MINUTES,
-    create_access_token,
+    create_access_token_for_user,
     get_current_active_user,
-    get_password_hash,
-    verify_password,
 )
+from app.infrastructure.core.config import settings
 from app.infrastructure.core.rate_limit import limiter
+from app.infrastructure.repositories.mongo_account_repository import (
+    MongoAccountRepository,
+)
 
 router = APIRouter()
 
-# Hash falso pre-generado (bcrypt tarda ~300ms en procesarlo)
-DUMMY_HASH = "$2b$12$EP.cEit4Tq3J2kI4kC/uFOq/jN0uC.P0oW.Hl0Qy5W7u3l/L8Q0H2"
+def get_login_service() -> LoginService:
+    return LoginService(MongoAccountRepository())
+
+
+def get_account_security_service() -> AccountSecurityService:
+    return AccountSecurityService(MongoAccountRepository())
+
 
 @router.post("/token")
 @limiter.limit("5/minute")
-async def login_for_access_token(request: Request, form_data: OAuth2PasswordRequestForm = Depends()):
-    import re
-    # Allow login by matching either username or email (case-insensitive)
-    user = await User.find_one({
-        "$or": [
-            {"username": re.compile(f"^{re.escape(form_data.username)}$", re.IGNORECASE)},
-            {"email": re.compile(f"^{re.escape(form_data.username)}$", re.IGNORECASE)}
-        ]
-    })
-
-    # Prevenimos el Timing Attack: Siempre evaluamos un hash, exista el usuario o no
-    password_valid = verify_password(form_data.password, user.hashed_password if user else DUMMY_HASH)
-
-    if not user or not password_valid:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect username or password",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    access_token = create_access_token(
-        data={
-            "sub": user.username,
-            "role": user.role,
-            "tenant_id": user.tenant_id,
-            "sucursal_id": user.sucursal_id
-        },
-        expires_delta=access_token_expires
+async def login_for_access_token(
+    request: Request,
+    form_data: OAuth2PasswordRequestForm = Depends(),
+    login_service: LoginService = Depends(get_login_service),
+):
+    user = await login_service.authenticate(
+        identifier=form_data.username,
+        password=form_data.password,
+        ip=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
     )
+    access_token = create_access_token_for_user(user)
     return {"access_token": access_token, "token_type": "bearer", "role": user.role}
 
 @router.get("/users/me")
 async def read_users_me(current_user: User = Depends(get_current_active_user)):
-    user_dict = current_user.model_dump()
+    user_dict = current_user.model_dump(exclude=USER_PRIVATE_FIELDS)
     if current_user.tenant_id:
         from beanie import PydanticObjectId
 
@@ -124,16 +111,7 @@ async def impersonate_tenant(tenant_id: str, current_user: User = Depends(get_cu
                 if not admin_user:
                     raise HTTPException(status_code=404, detail="No se encontró un usuario administrador para esta empresa")
 
-    access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    access_token = create_access_token(
-        data={
-            "sub": admin_user.username,
-            "role": admin_user.role,
-            "tenant_id": admin_user.tenant_id,
-            "sucursal_id": admin_user.sucursal_id
-        },
-        expires_delta=access_token_expires
-    )
+    access_token = create_access_token_for_user(admin_user)
 
     tenant = await Tenant.get(PydanticObjectId(tenant_id)) if PydanticObjectId.is_valid(tenant_id) else None
     if not tenant:
@@ -177,16 +155,7 @@ async def impersonate_user(user_id: str, current_user: User = Depends(get_curren
             if target_user.sucursal_id != current_user.sucursal_id:
                 raise HTTPException(status_code=403, detail="Solo puedes suplantar usuarios de tu propia sucursal")
 
-    access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    access_token = create_access_token(
-        data={
-            "sub": target_user.username,
-            "role": target_user.role,
-            "tenant_id": target_user.tenant_id,
-            "sucursal_id": target_user.sucursal_id
-        },
-        expires_delta=access_token_expires
-    )
+    access_token = create_access_token_for_user(target_user)
 
     from app.infrastructure.core.audit import log_audit
     await log_audit(
@@ -224,38 +193,27 @@ class ChangePasswordRequest(BaseModel):
         return v
 
 
+# El frontend usa /auth/...; las rutas sin prefijo se mantienen por compatibilidad.
+@router.post("/auth/change-password")
 @router.post("/change-password")
 async def change_password(
     data: ChangePasswordRequest,
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    service: AccountSecurityService = Depends(get_account_security_service),
 ):
     """
-    Allow any active logged-in user to change their own password.
-    Enforces that new password cannot be the current password nor a recently used password.
+    Cambia la contraseña del usuario autenticado. Cierra todas sus sesiones y
+    devuelve un token nuevo para que la sesión actual siga abierta.
     """
-    if not verify_password(data.current_password, current_user.hashed_password):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="La contraseña actual es incorrecta"
-        )
-
-    # Validar no repetición de contraseñas
-    validate_password_not_repeated(
-        new_password=data.new_password,
-        current_hashed=current_user.hashed_password,
-        history_hashes=current_user.password_history,
-    )
-
-    # Guardar en historial de contraseñas (últimas 5)
-    hist = list(current_user.password_history or [])
-    hist.append(current_user.hashed_password)
-    current_user.password_history = hist[-5:]
-
-    current_user.hashed_password = get_password_hash(data.new_password)
-    await current_user.save()
-    return {"message": "Contraseña actualizada exitosamente"}
+    user = await service.change_password(current_user, data.current_password, data.new_password)
+    return {
+        "message": "Contraseña actualizada exitosamente",
+        "access_token": create_access_token_for_user(user),
+        "token_type": "bearer",
+    }
 
 
+@router.post("/auth/request-activation")
 @router.post("/request-activation")
 @limiter.limit("5/minute")
 async def request_account_activation(
@@ -275,6 +233,7 @@ async def request_account_activation(
     )
 
 
+@router.get("/auth/verify-activation-token", response_model=VerifyTokenResponse)
 @router.get("/verify-activation-token", response_model=VerifyTokenResponse)
 async def verify_activation_token(token: str):
     """
@@ -283,6 +242,7 @@ async def verify_activation_token(token: str):
     return await AccountActivationService.verify_token(token)
 
 
+@router.post("/auth/complete-activation", response_model=CompleteActivationResponse)
 @router.post("/complete-activation", response_model=CompleteActivationResponse)
 @limiter.limit("5/minute")
 async def complete_account_activation(
@@ -305,6 +265,22 @@ class UpdateProfileRequest(BaseModel):
     avatar_url: str | None = None
 
 
+def _validate_avatar_url(url: str) -> str:
+    """
+    Solo se aceptan fotos subidas a nuestro Cloudinary: una URL arbitraria
+    permitiría incrustar imágenes de terceros (rastreo de quién ve la página).
+    """
+    cloud = settings.CLOUDINARY_CLOUD_NAME.strip()
+    allowed_prefix = f"https://res.cloudinary.com/{cloud}/" if cloud else "https://res.cloudinary.com/"
+    if not url.startswith(allowed_prefix) or len(url) > 500:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="La foto debe subirse desde el sistema.",
+        )
+    return url
+
+
+@router.put("/auth/users/me/profile")
 @router.put("/users/me/profile")
 async def update_my_profile(
     data: UpdateProfileRequest,
@@ -314,9 +290,13 @@ async def update_my_profile(
     Permite al usuario autenticado actualizar su nombre completo y foto de perfil.
     """
     if data.full_name is not None:
-        current_user.full_name = data.full_name.strip() or None
+        current_user.full_name = data.full_name.strip()[:120] or None
     if data.avatar_url is not None:
-        current_user.avatar_url = data.avatar_url.strip() or None
+        clean_url = data.avatar_url.strip()
+        # Reenviar la foto que ya tenía (aunque sea anterior a esta regla) no es un cambio.
+        if clean_url and clean_url != current_user.avatar_url:
+            clean_url = _validate_avatar_url(clean_url)
+        current_user.avatar_url = clean_url or None
 
     await current_user.save()
     return {

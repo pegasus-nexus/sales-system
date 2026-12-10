@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 
 from app.api.v1.endpoints import (
+    account_security,
     almacenes,
     analytics,
     audit,
@@ -61,6 +62,7 @@ from app.api.v1.endpoints import (
 api_router = APIRouter()
 
 api_router.include_router(auth.router, tags=["auth"])
+api_router.include_router(account_security.router, tags=["account_security"])
 api_router.include_router(bi.router, prefix="/bi", tags=["bi"])
 api_router.include_router(operating_hours.router, prefix="/bi", tags=["operating_hours"])
 api_router.include_router(bi_productos.router, prefix="/bi-productos", tags=["bi_productos"])
