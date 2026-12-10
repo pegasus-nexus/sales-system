@@ -15,6 +15,12 @@ import Pagination from '../components/Pagination';
 import { toast } from 'sonner';
 import { useConfirm } from '../components/ConfirmModal';
 import { useDebounceValue } from 'usehooks-ts';
+import { useAuthStore } from '../store/authStore';
+import type { UserRole } from '../api/types';
+
+// Mismos roles que el backend (POST /creditos/{cuenta}/transacciones/{tx}/anular).
+// 'ADMIN' es el alias legacy de ADMIN_MATRIZ.
+const ROLES_ANULAR_ABONO: UserRole[] = ['SUPERADMIN', 'ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL'];
 
 const formatDate = (dateStr: string) => {
     if (!dateStr) return 'N/A';
@@ -53,6 +59,8 @@ interface SimilarCandidate {
 export default function CreditosPage() {
     const confirm = useConfirm();
     const qc = useQueryClient();
+    const { user } = useAuthStore();
+    const puedeAnularAbono = !!user?.role && ROLES_ANULAR_ABONO.includes(user.role as UserRole);
     const [searchTerm, setSearchTerm] = useState('');
     const [filterEstado, setFilterEstado] = useState<'' | 'AL_DIA' | 'MOROSO'>('');
     const [page, setPage] = useState(1);
@@ -971,9 +979,11 @@ export default function CreditosPage() {
                                                                     <button onClick={() => printAbonoTicket(h)} className="p-1 text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer" title="Imprimir Ticket">
                                                                         <Printer size={13} />
                                                                     </button>
+                                                                    {puedeAnularAbono && (
                                                                     <button onClick={() => handleAnularAbono(h)} disabled={anularMut.isPending} className="p-1 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer" title="Anular Abono">
                                                                         {anularMut.isPending ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
                                                                     </button>
+                                                                    )}
                                                                 </div>
                                                             )}
                                                         </div>

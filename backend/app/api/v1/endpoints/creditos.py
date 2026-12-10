@@ -18,6 +18,7 @@ from app.domain.models.credito import (
 )
 from app.domain.models.user import User, UserRole
 from app.infrastructure.auth import get_current_active_user
+from app.infrastructure.core.dependencies import require_roles
 from app.schemas.credito import (
     AbonoRequestIn,
     ClienteSimilarMatch,
@@ -438,17 +439,20 @@ async def anular_abono_endpoint(
     cuenta_id: str,
     transaccion_id: str,
     motivo: str = "Reversión manual",
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(
+        require_roles(UserRole.SUPERADMIN, UserRole.ADMIN_MATRIZ, UserRole.ADMIN_SUCURSAL)
+    ),
 ):
     """
     Anula un abono, devolviendo la deuda, actualizando el saldo y registrando el egreso en caja.
+    Solo administradores; ADMIN_SUCURSAL limitado a abonos de su sucursal (validado en el servicio).
     """
     tenant_id = current_user.tenant_id or "default"
     cuenta = await CuentaCredito.get(cuenta_id)
     if not cuenta or cuenta.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="Cuenta no encontrada")
 
-    cuenta_actualizada = await CreditoService.anular_abono(transaccion_id, current_user, motivo)
+    cuenta_actualizada = await CreditoService.anular_abono(cuenta_id, transaccion_id, current_user, motivo)
 
     return {
         "message": "Abono anulado exitosamente.",

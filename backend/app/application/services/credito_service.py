@@ -9,9 +9,31 @@ from app.domain.models.credito import (
 )
 from app.domain.models.sale import Sale, EstadoPago, PagoItem
 from app.domain.models.caja import CajaSesion, CajaMovimiento, EstadoSesion, SubtipoMovimiento
-from app.domain.models.user import User
+from app.domain.models.user import User, UserRole
 from app.domain.models.base import DecimalMoney
 from app.schemas.credito import AbonoRequestIn
+
+
+def subtipo_caja_abono(metodo: str) -> SubtipoMovimiento:
+    """Subtipo de caja de un abono según su método (EFECTIVO/TARJETA/QR|TRANSFERENCIA|otro)."""
+    metodo = str(metodo or "").upper()
+    if metodo == "EFECTIVO":
+        return SubtipoMovimiento.INGRESO_EFECTIVO
+    if metodo == "TARJETA":
+        return SubtipoMovimiento.INGRESO_TARJETA
+    return SubtipoMovimiento.INGRESO_QR
+
+
+def sucursal_restringida(user: User) -> str | None:
+    """
+    Sucursal a la que queda limitado el usuario, o None si tiene alcance global.
+    Mismo criterio que registrar_abono: SUPERADMIN/ADMIN_MATRIZ ven todo; el resto,
+    si tiene sucursal asignada, solo opera sobre su sucursal.
+    """
+    if user.role in (UserRole.SUPERADMIN, UserRole.ADMIN_MATRIZ):
+        return None
+    return user.sucursal_id or None
+
 
 class CreditoService:
     @staticmethod
@@ -107,7 +129,6 @@ class CreditoService:
             raise HTTPException(status_code=400, detail="El monto de abono no puede exceder la deuda total de la cuenta.")
             
         # 3. Find Debts to apply
-        from app.domain.models.user import UserRole
         is_global_admin = user.role in [UserRole.SUPERADMIN, UserRole.ADMIN_MATRIZ]
         
         if request.deuda_id:
@@ -202,9 +223,7 @@ class CreditoService:
             pago_infos.append(pinfo)
             
             # 7. Create CajaMovimiento for each real payment
-            subtipo = SubtipoMovimiento.INGRESO_EFECTIVO if p.metodo == "EFECTIVO" else SubtipoMovimiento.INGRESO_QR
-            if p.metodo == "TARJETA": subtipo = SubtipoMovimiento.INGRESO_TARJETA
-            if p.metodo == "TRANSFERENCIA": subtipo = SubtipoMovimiento.INGRESO_QR
+            subtipo = subtipo_caja_abono(p.metodo)
             
             await CajaMovimiento(
                 tenant_id=cuenta.tenant_id,
@@ -237,7 +256,9 @@ class CreditoService:
         return cuenta
         
     @staticmethod
-    async def anular_abono(transaccion_id: str, user: User, motivo: str = "Error en digitación") -> CuentaCredito:
+    async def anular_abono(
+        cuenta_id: str, transaccion_id: str, user: User, motivo: str = "Error en digitación"
+    ) -> CuentaCredito:
         """
         Reverte un abono hecho a una Deuda.
         1. Localizar la transacción.
@@ -246,10 +267,20 @@ class CreditoService:
         4. Crear Movimiento EGRESO restando en Caja para justificar que se sacó lo cobrado de mentira.
         5. Marcar transacción anulada.
         """
+        # TODO(Fase1): envolver toda la anulación en una transacción Mongo (UoW).
+        tenant_id = user.tenant_id or "default"
         transaccion = await TransaccionCredito.get(transaccion_id)
-        if not transaccion or transaccion.tenant_id != (user.tenant_id or "default"):
+        if (
+            not transaccion
+            or transaccion.tenant_id != tenant_id
+            or str(transaccion.cuenta_id) != str(cuenta_id)
+        ):
             raise HTTPException(status_code=404, detail="Transacción no encontrada.")
-            
+
+        sucursal_user = sucursal_restringida(user)
+        if sucursal_user and transaccion.sucursal_id != sucursal_user:
+            raise HTTPException(status_code=403, detail="No puedes anular abonos de otra sucursal.")
+
         if transaccion.tipo != "ABONO":
             raise HTTPException(status_code=400, detail="Solo se pueden anular transacciones de tipo ABONO.")
             
@@ -269,7 +300,7 @@ class CreditoService:
             )
             
         cuenta = await CuentaCredito.get(transaccion.cuenta_id)
-        if not cuenta:
+        if not cuenta or cuenta.tenant_id != tenant_id:
             raise HTTPException(status_code=404, detail="La cuenta de crédito asociada no existe.")
             
         # 2. Restaurar Deudas afectas: Asumimos FIFO distribuido
@@ -283,7 +314,8 @@ class CreditoService:
         deudas = []
         for d_id in transaccion.deudas_afectadas:
             d = await Deuda.get(d_id)
-            if d: deudas.append(d)
+            if d and d.tenant_id == tenant_id:
+                deudas.append(d)
                 
         # Sort newest to oldest so we reverse the "last paid" first just in case
         deudas = sorted(deudas, key=lambda dx: dx.fecha_emision, reverse=True)
@@ -310,7 +342,7 @@ class CreditoService:
                 
                 # Check sale to revert status
                 sale = await Sale.get(deuda.sale_id)
-                if sale:
+                if sale and sale.tenant_id == tenant_id:
                     if deuda.estado == EstadoDeuda.PENDIENTE:
                         sale.estado_pago = EstadoPago.PENDIENTE
                     else:
@@ -327,12 +359,14 @@ class CreditoService:
         cuenta.updated_at = datetime.now(timezone.utc)
         await cuenta.save()
         
-        # 4. Generar Movimiento EGRESO revertiendo la balanza en caja
+        # 4. Generar Movimiento EGRESO revertiendo la balanza en caja.
+        # Se espeja el subtipo del abono original (INGRESO_* por método) con tipo
+        # EGRESO, igual que la reversa de ventas en sales_anulacion_service:
+        # calcular_totales resta el monto del mismo cubo (efectivo/QR/tarjeta).
         if transaccion.pagos:
             for p in transaccion.pagos:
-                subtipo = SubtipoMovimiento.EGRESO_OTROS
-                if p.metodo == "EFECTIVO": subtipo = SubtipoMovimiento.EGRESO_OTROS # Using other to signify refund
-                
+                subtipo = subtipo_caja_abono(p.metodo)
+
                 await CajaMovimiento(
                     tenant_id=cuenta.tenant_id,
                     sucursal_id=str(caja.sucursal_id),
@@ -345,14 +379,14 @@ class CreditoService:
                     descripcion=f"ANULACIÓN de Abono Crédito Cuenta #{str(cuenta.id)[-6:].upper()} ({motivo})"
                 ).insert()
         else:
-             # Fallback if old code
+             # Abono legacy sin `pagos` (sin detalle por método): se asume efectivo.
              await CajaMovimiento(
                 tenant_id=cuenta.tenant_id,
                 sucursal_id=str(caja.sucursal_id),
                 sesion_id=str(caja.id),
                 cajero_id=str(user.id),
                 cajero_name=user.full_name or user.username,
-                subtipo=SubtipoMovimiento.EGRESO_OTROS,
+                subtipo=SubtipoMovimiento.INGRESO_EFECTIVO,  # abono legacy sin detalle: efectivo
                 tipo="EGRESO",
                 monto=transaccion.monto,
                 descripcion=f"ANULACIÓN de Abono Crédito Cuenta #{str(cuenta.id)[-6:].upper()} ({motivo})"
