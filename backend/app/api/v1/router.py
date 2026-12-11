@@ -44,6 +44,7 @@ from app.api.v1.endpoints import (
     proveedores,
     recipes,
     recordatorio,
+    marketing,
     reports,
     saas_staff,
     sales,
@@ -117,3 +118,4 @@ api_router.include_router(recordatorio.router, prefix="/recordatorios", tags=["r
 api_router.include_router(dashboard_matriz.router, prefix="/dashboard-matriz", tags=["dashboard-matriz"])
 api_router.include_router(catalogo.router)
 api_router.include_router(system_monitor.router)
+api_router.include_router(marketing.router)

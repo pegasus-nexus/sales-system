@@ -56,6 +56,7 @@ const RecepcionesCompraPage = lazy(() => import('./pages/RecepcionesCompraPage')
 const ContabilidadPage = lazy(() => import('./pages/ContabilidadPage'));
 const CalculadoraMargenesPage = lazy(() => import('./pages/CalculadoraMargenesPage'));
 const WhatsAppPage = lazy(() => import('./pages/WhatsAppPage'));
+const MarketingStudioPage = lazy(() => import('./pages/MarketingStudioPage'));
 const MomentosTaboadaPage = lazy(() => import('./pages/MomentosTaboadaPage'));
 import { RequireCustomModule } from './components/RequireCustomModule';
 import { MODULO_MOMENTOS_TABOADA } from './utils/tenantModules';
@@ -296,6 +297,7 @@ function App() {
                         <Route path="colaboradores" element={<SaasCollaboratorsPage />} />
                         <Route path="auditoria" element={<AuditLogsPage />} />
                         <Route path="whatsapp" element={<WhatsAppPage />} />
+                        <Route path="marketing" element={<MarketingStudioPage />} />
                         <Route path="*" element={<SaasAppsLauncher />} />
                       </Routes>
                     </SaasWorkspaceLayout>
