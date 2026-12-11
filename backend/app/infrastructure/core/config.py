@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     ENVIRONMENT: str = "development"
     SENTRY_DSN: str = ""
     GEMINI_API_KEY: str = ""
+    MARKETING_GEMINI_MODEL: str = ""  # vacío = gemini-pro-latest (Estudio de Marketing)
 
     # Business Timezone Config
     BUSINESS_TIMEZONE: str = "America/La_Paz"

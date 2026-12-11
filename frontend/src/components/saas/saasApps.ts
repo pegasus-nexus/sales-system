@@ -1,6 +1,6 @@
 import type { ElementType } from 'react';
 import {
-    Activity, Building2, Layers, HeartPulse, Users, ShieldCheck
+    Activity, Building2, Layers, HeartPulse, Users, ShieldCheck, Megaphone
 } from 'lucide-react';
 
 export interface SaasApp {
@@ -86,5 +86,17 @@ export const SAAS_APPS: SaasApp[] = [
         gradient: 'from-slate-600 via-slate-700 to-zinc-800',
         shadowColor: 'rgba(100, 116, 139, 0.35)',
         roles: ['SUPERADMIN'],
+    },
+    {
+        id: 'marketing',
+        title: 'Estudio de Marketing',
+        shortTitle: 'Marketing',
+        description: 'Guiones diarios con IA y prompts para videos en Google Flow',
+        path: '/admin/marketing',
+        icon: Megaphone,
+        gradient: 'from-fuchsia-500 via-purple-600 to-indigo-700',
+        shadowColor: 'rgba(192, 38, 211, 0.35)',
+        badge: 'IA',
+        roles: ['SUPERADMIN', 'SUPERADMIN_STAFF'],
     },
 ];
