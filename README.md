@@ -79,7 +79,7 @@ Este repositorio cuenta con un pipeline de **GitHub Actions** automatizado que v
 ---
 
 ## 🤝 Contribución
-Consulta el archivo [CONTRIBUTING.md](CONTRIBUTING.md) para conocer los estándares de código y flujos de trabajo de Git.
+Si eres nuevo, empieza por el **manual de ingeniería** en [docs/proceso/](docs/proceso/README.md): cómo proponer, diseñar (RFC/ADR), programar, revisar y publicar cambios. Estándares adicionales en [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md).
 
 ---
 
