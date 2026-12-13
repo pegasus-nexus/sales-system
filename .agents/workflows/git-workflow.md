@@ -4,15 +4,15 @@ description: Reglas estrictas de Git para el desarrollo de nuevas funciones, ref
 
 # Git Workflow: Creación de Funciones, Fixes y Refactorización
 
-**IMPORTANTE:** Como Asistente de IA (Antigravity), nunca debes hacer commits directos ni empujar (`git push`) directamente a las ramas `main` o `develop` a menos que el usuario lo solicite expresamente de manera explícita para un Hotfix urgente.
+**IMPORTANTE:** Como Asistente de IA (Antigravity), nunca debes hacer commits directos ni empujar (`git push`) directamente a la rama `main` a menos que el usuario lo solicite expresamente de manera explícita para un Hotfix urgente.
 
-Para todo nuevo desarrollo, debes seguir de manera rigurosa los siguientes pasos:
+Para todo nuevo desarrollo, debes seguir de manera rigurosa los siguientes pasos (proceso completo en `docs/proceso/`; los cambios de tamaño L/XL requieren un RFC aprobado en `docs/rfc/` antes de programar):
 
 ## 1. Sincronización Inicial
 Asegúrate de partir siempre desde una base actualizada:
 ```bash
-git checkout develop
-git pull origin develop
+git checkout main
+git pull origin main
 ```
 
 ## 2. Creación de Rama de Trabajo (Feature Branch)

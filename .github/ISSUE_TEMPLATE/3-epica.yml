@@ -1,0 +1,32 @@
+name: 🗺️ Épica
+description: Agrupa los issues de un RFC o de un módulo grande.
+title: "epic: "
+labels: ["tipo:epica"]
+body:
+  - type: input
+    id: rfc
+    attributes:
+      label: RFC aprobado
+      description: Ruta del RFC en docs/rfc/ o enlace al PR.
+    validations:
+      required: true
+  - type: textarea
+    id: objetivo
+    attributes:
+      label: Objetivo
+    validations:
+      required: true
+  - type: textarea
+    id: fases
+    attributes:
+      label: Fases e issues
+      placeholder: |
+        ### Fase 1 — <nombre> (flag: <flag>)
+        - [ ] #
+        ### Fase 2 — …
+    validations:
+      required: true
+  - type: textarea
+    id: salida
+    attributes:
+      label: Criterio para cerrar la épica

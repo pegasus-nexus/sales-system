@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 📘 Manual de ingeniería
+    url: https://github.com/pegasus-nexus/sales-system/tree/main/docs/proceso
+    about: Lee cómo proponer, diseñar y entregar cambios antes de abrir un issue.
