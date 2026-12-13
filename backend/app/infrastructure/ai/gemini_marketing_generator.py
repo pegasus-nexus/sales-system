@@ -1,5 +1,6 @@
 """Generador de contenido de marketing usando Gemini (misma API key que el chatbot)."""
 import json
+import logging
 import re
 from typing import Any
 
@@ -8,6 +9,8 @@ from app.domain.repositories.marketing_repository import (
     MarketingContentGenerator,
     MarketingGenerationError,
 )
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "gemini-pro-latest"
 _FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
@@ -44,6 +47,14 @@ class GeminiMarketingGenerator(MarketingContentGenerator):
         try:
             response = await llm.ainvoke(prompt)
         except Exception as exc:  # errores de red / cuota del proveedor
+            # Solo en logs del servidor (privados): el motivo real que da Google.
+            # El mensaje del proveedor no incluye la API key.
+            logger.warning(
+                "Gemini falló (modelo=%s): %s: %s",
+                settings.MARKETING_GEMINI_MODEL or DEFAULT_MODEL,
+                type(exc).__name__,
+                str(exc)[:500],
+            )
             raise MarketingGenerationError(f"Error al llamar a Gemini: {type(exc).__name__}") from exc
 
         content = response.content
