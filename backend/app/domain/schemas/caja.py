@@ -6,8 +6,8 @@ Note: IngresoIn was defined twice in caja.py (duplicate class). Fixed here.
 """
 
 from datetime import datetime
-from typing import List, Optional
-from pydantic import BaseModel
+from typing import List, Literal, Optional
+from pydantic import BaseModel, Field, field_validator
 
 
 class AbrirCajaIn(BaseModel):
@@ -22,19 +22,28 @@ class CerrarCajaIn(BaseModel):
     notas: Optional[str] = None
 
 
+_MONTO_MAX_CAJA = 10_000_000  # tope de cordura para un movimiento manual (Bs)
+
+
 class GastoIn(BaseModel):
     """Request body to register a manual expense."""
-    monto: float
-    descripcion: Optional[str] = "Sin descripción"
+    monto: float = Field(gt=0, le=_MONTO_MAX_CAJA)
+    descripcion: Optional[str] = Field(default="Sin descripción", max_length=300)
     categoria_id: Optional[str] = None
     subcategoria_id: Optional[str] = None
 
 
 class IngresoIn(BaseModel):
     """Request body to register a manual income (non-sale)."""
-    monto: float
-    descripcion: str
-    metodo: str   # "EFECTIVO" | "QR" | "TARJETA"
+    monto: float = Field(gt=0, le=_MONTO_MAX_CAJA)
+    descripcion: str = Field(min_length=1, max_length=300)
+    metodo: Literal["EFECTIVO", "QR", "TARJETA"]
+
+    @field_validator("metodo", mode="before")
+    @classmethod
+    def _metodo_mayusculas(cls, v):
+        # Un método desconocido iría a EFECTIVO en caja pero a otra cuenta en el libro.
+        return v.upper().strip() if isinstance(v, str) else v
 
 
 class CategoriaGastoIn(BaseModel):

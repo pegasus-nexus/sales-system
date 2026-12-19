@@ -1,0 +1,119 @@
+"""Interfaces de repositorio del módulo contable.
+
+Los servicios contables dependen de estas abstracciones; la implementación
+MongoDB vive en app/infrastructure/repositories/mongo_contabilidad_repository.py.
+Todas las operaciones reciben `tenant_id` explícito y `session` opcional para
+participar en la transacción (Unit of Work) de la operación de negocio.
+"""
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from datetime import datetime
+
+from app.domain.models.contabilidad import (
+    AsientoContable,
+    ConfigContable,
+    CuentaContable,
+    MayorMovimiento,
+    TipoDiario,
+)
+
+
+@dataclass(frozen=True)
+class FiltroAsientos:
+    fecha_inicio: datetime | None = None
+    fecha_fin: datetime | None = None
+    referencia_tipo: str | None = None
+    diario: TipoDiario | None = None
+    sucursal_id: str | None = None
+
+
+class CuentaContableRepository(ABC):
+    @abstractmethod
+    async def listar(self, tenant_id: str, session=None) -> list[CuentaContable]: ...
+
+    @abstractmethod
+    async def por_codigos(
+        self, tenant_id: str, codigos: list[str], session=None
+    ) -> dict[str, CuentaContable]: ...
+
+    @abstractmethod
+    async def por_id(self, tenant_id: str, cuenta_id: str, session=None) -> CuentaContable | None: ...
+
+    @abstractmethod
+    async def insertar_faltantes(
+        self, tenant_id: str, cuentas: list[CuentaContable], session=None
+    ) -> int:
+        """Inserta solo las cuentas cuyo código no existe. Devuelve cuántas creó."""
+
+    @abstractmethod
+    async def guardar(self, cuenta: CuentaContable, session=None) -> CuentaContable: ...
+
+    @abstractmethod
+    async def tiene_movimientos(self, tenant_id: str, cuenta_id: str, session=None) -> bool: ...
+
+
+class ConfigContableRepository(ABC):
+    @abstractmethod
+    async def obtener(self, tenant_id: str, session=None) -> ConfigContable | None: ...
+
+    @abstractmethod
+    async def guardar(self, config: ConfigContable, session=None) -> ConfigContable: ...
+
+
+class SecuenciaContableRepository(ABC):
+    @abstractmethod
+    async def siguiente(
+        self, tenant_id: str, diario: TipoDiario, gestion: int, session=None
+    ) -> tuple[int, str | None]:
+        """Incrementa atómicamente el correlativo. Devuelve (numero, hash_previo)."""
+
+    @abstractmethod
+    async def registrar_hash(
+        self, tenant_id: str, diario: TipoDiario, gestion: int, numero: int, hash_: str, session=None
+    ) -> None: ...
+
+    @abstractmethod
+    async def estado(self, tenant_id: str, diario: TipoDiario, gestion: int) -> tuple[int, str | None]:
+        """(ultimo_numero, ultimo_hash) registrados; (0, None) si la secuencia no existe."""
+
+
+class AsientoContableRepository(ABC):
+    @abstractmethod
+    async def por_id(self, tenant_id: str, asiento_id: str, session=None) -> AsientoContable | None: ...
+
+    @abstractmethod
+    async def por_clave(self, tenant_id: str, clave: str, session=None) -> AsientoContable | None: ...
+
+    @abstractmethod
+    async def insertar(
+        self, asiento: AsientoContable, movimientos: list[MayorMovimiento], session=None
+    ) -> AsientoContable:
+        """Inserta el asiento y sus filas del mayor en la misma sesión."""
+
+    @abstractmethod
+    async def marcar_revertido(
+        self, tenant_id: str, asiento_id: str, reversa_id: str, motivo: str, session=None
+    ) -> bool:
+        """Única mutación permitida sobre un asiento publicado. Atómica y condicional:
+        devuelve False si el asiento ya estaba revertido."""
+
+    @abstractmethod
+    async def listar(
+        self, tenant_id: str, filtro: FiltroAsientos, skip: int, limit: int, session=None
+    ) -> tuple[list[AsientoContable], int]: ...
+
+    @abstractmethod
+    async def saldos_por_cuenta(
+        self, tenant_id: str, hasta: datetime | None = None, sucursal_id: str | None = None
+    ) -> dict[str, tuple]:
+        """{cuenta_id: (total_debe, total_haber)} desde el mayor, hasta una fecha."""
+
+    @abstractmethod
+    async def cadena(
+        self, tenant_id: str, diario: TipoDiario, gestion: int, session=None
+    ) -> list[AsientoContable]:
+        """Asientos de una secuencia ordenados por número (verificación de hash)."""
+
+    @abstractmethod
+    async def totales_mayor(self, tenant_id: str, asiento_ids: list[str]) -> dict[str, tuple]:
+        """{asiento_id: (debe, haber, n_movimientos)} según mayor_movimientos."""

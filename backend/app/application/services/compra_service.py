@@ -3,6 +3,7 @@ from typing import List, Optional
 from datetime import datetime, timezone
 from decimal import Decimal
 
+from app.utils.errors import reintentar_transitorio
 from app.domain.models.compra import PurchaseOrder, PurchaseReception, PurchaseOrderStatus
 from app.domain.models.inventario import Inventario, InventoryLog, TipoMovimiento
 from app.domain.models.product import Product
@@ -63,6 +64,17 @@ class CompraService:
         return await self.purchase_orders.update(order)
 
     async def confirm_purchase_reception(
+        self,
+        reception: PurchaseReception,
+        usuario_id: str,
+        usuario_nombre: str
+    ) -> PurchaseReception:
+        return await reintentar_transitorio(
+            lambda: self._confirmar_recepcion_una_vez(reception, usuario_id, usuario_nombre),
+            "recepcion_compra",
+        )
+
+    async def _confirmar_recepcion_una_vez(
         self,
         reception: PurchaseReception,
         usuario_id: str,
@@ -322,18 +334,17 @@ class CompraService:
                 
                 await reception.save(session=session)
 
-                # 5. Generar Asiento Contable Automático (ERP General Ledger)
+                # 5. Asiento contable en la misma transacción (modo estricto).
+                #    Las recepciones históricas (carga de saldos iniciales) no se contabilizan aquí.
                 if not reception.es_historico:
-                    try:
-                        from app.application.services.contabilidad_auto_posting_service import ContabilidadAutoPostingService
-                        await ContabilidadAutoPostingService.post_purchase_reception(
-                            reception=reception,
-                            usuario_nombre=usuario_nombre,
-                            session=session
-                        )
-                    except Exception as e:
-                        import logging
-                        logging.getLogger("CompraService").warning(f"Error generando asiento contable de compra: {e}")
+                    from types import SimpleNamespace
+
+                    from app.application.services.contabilidad.integracion import ContabilidadIntegracion
+                    autor = (
+                        SimpleNamespace(id=usuario_id, full_name=usuario_nombre, username=usuario_nombre)
+                        if usuario_id else None
+                    )
+                    await ContabilidadIntegracion.registrar_recepcion_compra(reception, autor, session)
 
                 return reception
 

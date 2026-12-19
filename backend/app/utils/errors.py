@@ -9,6 +9,7 @@ Principios:
 from fastapi import HTTPException
 import asyncio
 import logging
+import random
 from typing import Callable, Awaitable, TypeVar
 
 logger = logging.getLogger("ErrorUtils")
@@ -41,7 +42,7 @@ async def retry_on_write_conflict(fn: Callable[[], Awaitable[T]]) -> T:
             if is_transient_error(exc):
                 last_exc = exc
                 if attempt < _MAX_RETRIES:
-                    delay = _RETRY_DELAY * (2 ** (attempt - 1))
+                    delay = _RETRY_DELAY * (2 ** (attempt - 1)) * random.uniform(0.3, 1.3)
                     logger.warning(
                         f"WriteConflict (intento {attempt}/{_MAX_RETRIES}). "
                         f"Reintentando en {delay:.2f}s..."
@@ -53,6 +54,34 @@ async def retry_on_write_conflict(fn: Callable[[], Awaitable[T]]) -> T:
     raise handle_service_error(last_exc, "reintento agotado")
 
 
+
+
+class ConflictoTransitorio(Exception):
+    """Carrera resoluble repitiendo la transacción (p. ej. upsert concurrente de una secuencia)."""
+
+
+async def reintentar_transitorio(fn: Callable[[], Awaitable[T]], contexto: str = "operación") -> T:
+    """Repite `fn` completa (debe abrir su propia transacción) ante errores transitorios.
+
+    A diferencia de `retry_on_write_conflict`, no traduce otras excepciones:
+    los errores de negocio (HTTPException, ContabilidadError...) salen intactos.
+    Agotados los intentos, responde 503 para que el usuario reintente.
+    """
+    for intento in range(1, _MAX_RETRIES + 1):
+        try:
+            return await fn()
+        except HTTPException:
+            raise
+        except Exception as exc:
+            if not is_transient_error(exc):
+                raise
+            if intento == _MAX_RETRIES:
+                raise handle_service_error(exc, f"{contexto}: reintentos agotados")
+            # Jitter: sin él, las operaciones que chocaron reintentan a la vez y vuelven a chocar.
+            delay = _RETRY_DELAY * (2 ** (intento - 1)) * random.uniform(0.3, 1.3)
+            logger.warning(f"[{contexto}] conflicto transitorio (intento {intento}/{_MAX_RETRIES}); reintento en {delay:.2f}s")
+            await asyncio.sleep(delay)
+    raise RuntimeError("inalcanzable")
 
 
 # ─── Detección de errores transitorios de MongoDB ────────────────────────────
@@ -70,6 +99,8 @@ _TRANSIENT_KEYWORDS = [
 
 def is_transient_error(exc: Exception) -> bool:
     """Devuelve True si el error es temporal (reintentar puede resolverlo)."""
+    if isinstance(exc, ConflictoTransitorio):
+        return True
     msg = str(exc).lower()
     if any(kw.lower() in msg for kw in _TRANSIENT_KEYWORDS):
         return True

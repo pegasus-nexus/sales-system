@@ -573,18 +573,12 @@ class SalesService:
                                 created_at  = fecha_transaccion
                             ).create(session=session)
 
-                    # Generar Asiento Contable Automático (ERP General Ledger)
-                    try:
-                        from app.application.services.contabilidad_auto_posting_service import (
-                            ContabilidadAutoPostingService,
-                        )
-                        await ContabilidadAutoPostingService.post_sale(
-                            sale=sale,
-                            usuario_nombre=current_user.full_name or current_user.username,
-                            session=session
-                        )
-                    except Exception as e:
-                        logger.warning(f"Error generando asiento contable de venta: {e}")
+                    # Asiento contable en la MISMA transacción (modo estricto):
+                    # si no se puede contabilizar, la venta no se registra.
+                    from app.application.services.contabilidad.integracion import (
+                        ContabilidadIntegracion,
+                    )
+                    await ContabilidadIntegracion.registrar_venta(sale, current_user, session)
 
                     return sale
 

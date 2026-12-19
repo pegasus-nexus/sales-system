@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from fastapi import HTTPException
 from pymongo import ReturnDocument
 
+from app.utils.errors import is_transient_error, reintentar_transitorio
 from app.domain.models.base import DecimalMoney
 from app.domain.models.caja import (
     CajaMovimiento,
@@ -41,6 +42,23 @@ class SalesAnulacionService:
         metodo_pago_correcto: str | None = None,
         afectar_caja: bool = True,
         caja_sesion_id: str | None = None,
+    ) -> Sale:
+        return await reintentar_transitorio(
+            lambda: SalesAnulacionService._anular_sale_una_vez(
+                sale_id, current_user, motivo, notas, metodo_pago_correcto, afectar_caja, caja_sesion_id
+            ),
+            "anular_venta",
+        )
+
+    @staticmethod
+    async def _anular_sale_una_vez(
+        sale_id: str,
+        current_user: User,
+        motivo: str,
+        notas: str | None,
+        metodo_pago_correcto: str | None,
+        afectar_caja: bool,
+        caja_sesion_id: str | None,
     ) -> Sale:
         """
         Anula una venta con lógica inteligente según el motivo:
@@ -87,7 +105,10 @@ class SalesAnulacionService:
                     if current_user.role == UserRole.CAJERO:
                         if sale.cashier_id != str(current_user.id):
                             raise HTTPException(status_code=403, detail="Los cajeros solo pueden anular sus propias ventas")
-                        hours_diff = (datetime.now(UTC) - sale.created_at).total_seconds() / 3600
+                        # Mongo devuelve fechas naive (UTC): sin normalizar, esta resta
+                        # lanzaba TypeError y ningún cajero podía anular.
+                        creada = sale.created_at if sale.created_at.tzinfo else sale.created_at.replace(tzinfo=UTC)
+                        hours_diff = (datetime.now(UTC) - creada).total_seconds() / 3600
                         if hours_diff > 24:
                             raise HTTPException(status_code=403, detail="Un cajero no puede anular una venta pasada de 24 horas.")
 
@@ -265,6 +286,12 @@ class SalesAnulacionService:
                     sale.metodo_pago_correcto = metodo_pago_correcto
                     await SalesAnulacionService._get_sale_repo().update(sale, session=session)
 
+                    # ── 3b. CONTRAASIENTO: la venta anulada se revierte en el mayor ──
+                    from app.application.services.contabilidad.integracion import (
+                        ContabilidadIntegracion,
+                    )
+                    await ContabilidadIntegracion.revertir_venta(sale, motivo, current_user, session)
+
 
 
                     # ── 4. CLONAR Y CREAR NUEVA VENTA CON MÉTODO CORRECTO (Para ERROR_COBRO) ──
@@ -338,6 +365,7 @@ class SalesAnulacionService:
                             notas_anulacion=f"[Creada automáticamente por corrección del Ticket #{str(sale.id)[-6:].upper()}]"
                         )
                         await SalesAnulacionService._get_sale_repo().add(new_sale, session=session)
+                        await ContabilidadIntegracion.registrar_venta(new_sale, current_user, session)
 
                         if new_sale.cliente_id:
                             from beanie.operators import Inc, Set
@@ -375,6 +403,8 @@ class SalesAnulacionService:
         except HTTPException:
             raise
         except Exception as e:
+            if is_transient_error(e):
+                raise  # lo reintenta anular_sale
             logger.error(f"[SalesAnulacionService.anular_sale] Transaction aborted: {e}", exc_info=True)
             raise HTTPException(status_code=500, detail=f"Error transaccional al anular la venta: {e!s}")
 

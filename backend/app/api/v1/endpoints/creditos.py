@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import List, Optional
 from bson import ObjectId
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.application.services.credito_service import CreditoService
 from app.domain.models.base import DecimalMoney
@@ -437,18 +437,21 @@ async def registrar_abono_endpoint(
 async def anular_abono_endpoint(
     cuenta_id: str,
     transaccion_id: str,
-    motivo: str = "Reversión manual",
+    motivo: str = Query("Reversión manual", min_length=3, max_length=300),
     current_user: User = Depends(get_current_active_user),
 ):
     """
     Anula un abono, devolviendo la deuda, actualizando el saldo y registrando el egreso en caja.
+    Matriz: cualquiera. Admin de sucursal: los de su sucursal. Cajero: solo los propios.
     """
     tenant_id = current_user.tenant_id or "default"
     cuenta = await CuentaCredito.get(cuenta_id)
     if not cuenta or cuenta.tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail="Cuenta no encontrada")
 
-    cuenta_actualizada = await CreditoService.anular_abono(transaccion_id, current_user, motivo)
+    cuenta_actualizada = await CreditoService.anular_abono(
+        transaccion_id, current_user, motivo.strip(), cuenta_id=cuenta_id
+    )
 
     return {
         "message": "Abono anulado exitosamente.",

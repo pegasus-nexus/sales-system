@@ -1,192 +1,233 @@
-from typing import Dict, Any, Optional
-from datetime import datetime, timezone
+"""Reportes financieros operativos (Fase 0).
+
+Estos reportes todavía se calculan desde las tablas operativas (ventas, caja,
+créditos, compras). En la Fase 2 se reemplazan por reportes derivados del
+libro mayor (`mayor_movimientos`). Mientras tanto, se corrigen los filtros que
+hacían devolver ceros (auditoría C1-C4):
+
+- Ninguno de estos modelos tiene `is_active`: el filtro dejaba los resultados vacíos.
+- CxP usa el enum `PAGADO`/`CANCELADO`, no `PAGADA`.
+- Las transacciones de crédito se fechan con `created_at`, no `fecha`.
+- Inventario se valoriza con una sola consulta `$in` de ObjectId (sin N+1).
+- El cambio entregado y la apertura de caja no son gastos ni ingresos.
+"""
+from datetime import datetime
 from decimal import Decimal
-from app.domain.models.sale import Sale
-from app.domain.models.caja import CajaMovimiento
+from typing import Any
+
+from bson import ObjectId
+
+from app.domain.models.caja import CajaMovimiento, SubtipoMovimiento
+from app.domain.models.compra import PurchaseReception
+from app.domain.models.credito import Deuda, TransaccionCredito
+from app.domain.models.cuenta_por_pagar import CuentaPorPagar
 from app.domain.models.inventario import Inventario
 from app.domain.models.product import Product
-from app.domain.models.cuenta_por_pagar import CuentaPorPagar
-from app.domain.models.credito import Deuda, TransaccionCredito
-from app.domain.models.compra import PurchaseReception
+from app.domain.models.sale import Sale
+
+_CERO = Decimal("0")
+_GASTO_SUBTIPOS = [SubtipoMovimiento.GASTO.value]
+_NO_SON_FLUJO = [SubtipoMovimiento.APERTURA.value]
+
+
+def _d(v: Any) -> Decimal:
+    if v is None:
+        return _CERO
+    return Decimal(str(v))
+
+
+def _f(v: Decimal) -> float:
+    return float(round(v, 2))
+
+
+def _con_sucursal(query: dict, sucursal_id: str | None) -> dict:
+    if sucursal_id:
+        query["sucursal_id"] = sucursal_id
+    return query
+
+
+def _signo_caja(m: CajaMovimiento) -> Decimal:
+    return _d(m.monto) if m.tipo == "INGRESO" else -_d(m.monto)
+
 
 class ContabilidadReportesService:
     @staticmethod
     async def get_estado_resultados(
-        tenant_id: str, 
-        fecha_inicio: datetime, 
-        fecha_fin: datetime, 
-        sucursal_id: Optional[str] = None
-    ) -> Dict[str, Any]:
-        # Ventas
-        query_sales = {
-            "tenant_id": tenant_id,
-            "created_at": {"$gte": fecha_inicio, "$lte": fecha_fin},
-            "is_active": True
-        }
-        if sucursal_id:
-            query_sales["sucursal_id"] = sucursal_id
-            
+        tenant_id: str,
+        fecha_inicio: datetime,
+        fecha_fin: datetime,
+        sucursal_id: str | None = None,
+    ) -> dict[str, Any]:
+        query_sales = _con_sucursal(
+            {"tenant_id": tenant_id, "created_at": {"$gte": fecha_inicio, "$lte": fecha_fin}},
+            sucursal_id,
+        )
         ventas = await Sale.find(query_sales).to_list()
-        ventas_brutas = sum((Decimal(str(v.total)) for v in ventas if not v.anulada), Decimal("0"))
-        anulaciones = sum((Decimal(str(v.total)) for v in ventas if v.anulada), Decimal("0"))
-        descuentos = Decimal("0") # Not provided in schema directly
-        ventas_netas = ventas_brutas - descuentos
-        
-        # Costo de Ventas calculando iterativamente
-        costo_ventas = Decimal("0")
-        for v in ventas:
-            if not v.anulada:
-                for item in v.items:
-                    costo_ventas += Decimal(str(item.costo_unitario)) * Decimal(str(item.cantidad))
-        
+        validas = [v for v in ventas if not v.anulada]
+
+        ventas_netas = sum((_d(v.total) for v in validas), _CERO)
+        anulaciones = sum((_d(v.total) for v in ventas if v.anulada), _CERO)
+        descuentos = sum((_d(v.get_total_descuento()) for v in validas), _CERO)
+        ventas_brutas = ventas_netas + descuentos
+
+        costo_ventas = _CERO
+        for v in validas:
+            for item in v.items:
+                costo_ventas += _d(item.costo_unitario) * _d(item.cantidad)
+
         utilidad_bruta = ventas_netas - costo_ventas
-        
-        # Gastos
-        query_gastos = {
-            "tenant_id": tenant_id,
-            "fecha": {"$gte": fecha_inicio, "$lte": fecha_fin},
-            "tipo": "EGRESO",
-            "is_active": True
-        }
+
+        query_gastos = _con_sucursal(
+            {
+                "tenant_id": tenant_id,
+                "fecha": {"$gte": fecha_inicio, "$lte": fecha_fin},
+                "subtipo": {"$in": _GASTO_SUBTIPOS},
+            },
+            sucursal_id,
+        )
         gastos = await CajaMovimiento.find(query_gastos).to_list()
-        gastos_operativos = sum((Decimal(str(g.monto)) for g in gastos), Decimal("0"))
-        
+        # Un gasto revertido se registra con el mismo subtipo y signo opuesto.
+        gastos_operativos = sum((-_signo_caja(g) for g in gastos), _CERO)
+
         utilidad_operativa = utilidad_bruta - gastos_operativos
-        utilidad_neta = utilidad_operativa
-        
+
         return {
-            "ventas_brutas": float(ventas_brutas),
-            "descuentos": float(descuentos),
-            "anulaciones": float(anulaciones),
-            "ventas_netas": float(ventas_netas),
-            "costo_ventas": float(costo_ventas),
-            "utilidad_bruta": float(utilidad_bruta),
-            "gastos_operativos": float(gastos_operativos),
-            "utilidad_operativa": float(utilidad_operativa),
-            "utilidad_neta": float(utilidad_neta)
+            "ventas_brutas": _f(ventas_brutas),
+            "descuentos": _f(descuentos),
+            "anulaciones": _f(anulaciones),
+            "ventas_netas": _f(ventas_netas),
+            "costo_ventas": _f(costo_ventas),
+            "utilidad_bruta": _f(utilidad_bruta),
+            "gastos_operativos": _f(gastos_operativos),
+            "utilidad_operativa": _f(utilidad_operativa),
+            "utilidad_neta": _f(utilidad_operativa),
         }
 
     @staticmethod
-    async def get_balance_general(
-        tenant_id: str, 
-        fecha_corte: datetime, 
-        sucursal_id: Optional[str] = None
-    ) -> Dict[str, Any]:
-        # Inventario
-        inventarios = await Inventario.find({"tenant_id": tenant_id, "is_active": True}).to_list()
-        valor_inventario = Decimal("0")
+    async def _valor_inventario(tenant_id: str, sucursal_id: str | None) -> Decimal:
+        inventarios = await Inventario.find(_con_sucursal({"tenant_id": tenant_id}, sucursal_id)).to_list()
+        ids = {inv.producto_id for inv in inventarios if inv.producto_id and ObjectId.is_valid(inv.producto_id)}
+        if not ids:
+            return _CERO
+        productos = await Product.find(
+            {"_id": {"$in": [ObjectId(i) for i in ids]}, "tenant_id": tenant_id}
+        ).to_list()
+        costo_por_id = {str(p.id): _d(p.costo_producto) for p in productos}
+        total = _CERO
         for inv in inventarios:
-            prod = await Product.find_one({"_id": inv.producto_id, "tenant_id": tenant_id})
-            if prod:
-                valor_inventario += Decimal(str(inv.cantidad)) * Decimal(str(prod.costo_producto))
-                
-        # Cuentas por Cobrar (Deudas)
-        deudas = await Deuda.find({"tenant_id": tenant_id, "estado": {"$ne": "PAGADA"}, "is_active": True}).to_list()
-        cuentas_cobrar = sum((Decimal(str(d.saldo_pendiente)) for d in deudas), Decimal("0"))
-        
-        # Efectivo (Saldo de Caja simple)
-        movimientos = await CajaMovimiento.find({"tenant_id": tenant_id, "fecha": {"$lte": fecha_corte}, "is_active": True}).to_list()
-        efectivo = sum((Decimal(str(m.monto)) if m.tipo == "INGRESO" else -Decimal(str(m.monto)) for m in movimientos), Decimal("0"))
-        
+            cantidad = _d(inv.cantidad)
+            if cantidad > 0:
+                total += cantidad * costo_por_id.get(inv.producto_id, _CERO)
+        return total
+
+    @staticmethod
+    async def get_balance_general(
+        tenant_id: str,
+        fecha_corte: datetime,
+        sucursal_id: str | None = None,
+    ) -> dict[str, Any]:
+        valor_inventario = await ContabilidadReportesService._valor_inventario(tenant_id, sucursal_id)
+
+        deudas = await Deuda.find(
+            _con_sucursal(
+                {"tenant_id": tenant_id, "estado": {"$nin": ["PAGADA", "ANULADA"]}},
+                sucursal_id,
+            )
+        ).to_list()
+        cuentas_cobrar = sum((_d(d.saldo_pendiente) for d in deudas), _CERO)
+
+        movimientos = await CajaMovimiento.find(
+            _con_sucursal(
+                {
+                    "tenant_id": tenant_id,
+                    "fecha": {"$lte": fecha_corte},
+                    "subtipo": {"$nin": _NO_SON_FLUJO},
+                },
+                sucursal_id,
+            )
+        ).to_list()
+        efectivo = sum((_signo_caja(m) for m in movimientos), _CERO)
+
         total_activos = valor_inventario + cuentas_cobrar + efectivo
-        
-        # Pasivos
-        cuentas_pagar_docs = await CuentaPorPagar.find({"tenant_id": tenant_id, "estado": {"$ne": "PAGADA"}, "is_active": True}).to_list()
-        cuentas_pagar = sum((Decimal(str(c.saldo_pendiente)) for c in cuentas_pagar_docs), Decimal("0"))
-        
+
+        cxp_docs = await CuentaPorPagar.find(
+            _con_sucursal(
+                {"tenant_id": tenant_id, "estado": {"$nin": ["PAGADO", "CANCELADO"]}},
+                sucursal_id,
+            )
+        ).to_list()
+        cuentas_pagar = sum((_d(c.saldo_pendiente) for c in cxp_docs), _CERO)
         total_pasivos = cuentas_pagar
-        
-        # Patrimonio
-        capital = Decimal("0")
+
+        capital = _CERO
         resultados_acumulados = total_activos - total_pasivos - capital
-        total_patrimonio = capital + resultados_acumulados
-        
+
         return {
             "activos": {
-                "efectivo": float(efectivo),
-                "inventario": float(valor_inventario),
-                "cuentas_cobrar": float(cuentas_cobrar),
-                "total": float(total_activos)
+                "efectivo": _f(efectivo),
+                "inventario": _f(valor_inventario),
+                "cuentas_cobrar": _f(cuentas_cobrar),
+                "total": _f(total_activos),
             },
-            "pasivos": {
-                "cuentas_pagar": float(cuentas_pagar),
-                "total": float(total_pasivos)
-            },
+            "pasivos": {"cuentas_pagar": _f(cuentas_pagar), "total": _f(total_pasivos)},
             "patrimonio": {
-                "capital": float(capital),
-                "resultados_acumulados": float(resultados_acumulados),
-                "total": float(total_patrimonio)
-            }
+                "capital": _f(capital),
+                "resultados_acumulados": _f(resultados_acumulados),
+                "total": _f(capital + resultados_acumulados),
+            },
+            "advertencia": (
+                "Balance operativo: el patrimonio se calcula por diferencia. "
+                "El balance derivado del libro mayor llega en la Fase 2."
+            ),
         }
 
     @staticmethod
     async def get_flujo_efectivo(
-        tenant_id: str, 
-        fecha_inicio: datetime, 
-        fecha_fin: datetime, 
-        sucursal_id: Optional[str] = None
-    ) -> Dict[str, Any]:
-        # Cobros de Ventas al contado
-        query_sales = {
-            "tenant_id": tenant_id,
-            "created_at": {"$gte": fecha_inicio, "$lte": fecha_fin},
-            "is_active": True,
-            "anulada": False
-        }
-        if sucursal_id:
-            query_sales["sucursal_id"] = sucursal_id
-            
-        ventas = await Sale.find(query_sales).to_list()
-        cobros_ventas = sum((Decimal(str(v.total)) for v in ventas), Decimal("0"))
-        
-        # Cobros de Créditos
-        creditos = await TransaccionCredito.find({
-            "tenant_id": tenant_id, 
-            "fecha": {"$gte": fecha_inicio, "$lte": fecha_fin},
-            "tipo": "ABONO",
-            "is_active": True
-        }).to_list()
-        cobros_creditos = sum((Decimal(str(c.monto)) for c in creditos), Decimal("0"))
-        
-        # Gastos Operativos
-        query_gastos = {
-            "tenant_id": tenant_id,
-            "fecha": {"$gte": fecha_inicio, "$lte": fecha_fin},
-            "tipo": "EGRESO",
-            "is_active": True
-        }
-        gastos = await CajaMovimiento.find(query_gastos).to_list()
-        gastos_operativos = sum((Decimal(str(g.monto)) for g in gastos), Decimal("0"))
-        
-        # Pagos a Proveedores
-        compras = await PurchaseReception.find({
-            "tenant_id": tenant_id,
-            "fecha_recepcion": {"$gte": fecha_inicio, "$lte": fecha_fin},
-            "estado_pago": "PAGADO",
-            "is_active": True
-        }).to_list()
-        pagos_proveedores = sum((Decimal(str(c.total_real)) for c in compras if c.total_real), Decimal("0"))
-        
-        flujo_neto_operativo = cobros_ventas + cobros_creditos - gastos_operativos - pagos_proveedores
-        
-        total_inversion = Decimal("0")
-        total_financiamiento = Decimal("0")
-        
-        variacion_neta = flujo_neto_operativo + total_inversion + total_financiamiento
-        
+        tenant_id: str,
+        fecha_inicio: datetime,
+        fecha_fin: datetime,
+        sucursal_id: str | None = None,
+    ) -> dict[str, Any]:
+        rango = {"$gte": fecha_inicio, "$lte": fecha_fin}
+
+        ventas = await Sale.find(
+            _con_sucursal({"tenant_id": tenant_id, "created_at": rango, "anulada": False}, sucursal_id)
+        ).to_list()
+        # Solo lo efectivamente cobrado; la parte a crédito entra cuando se abona.
+        cobros_ventas = sum((sum((_d(p.monto) for p in v.pagos), _CERO) for v in ventas), _CERO)
+
+        creditos = await TransaccionCredito.find(
+            _con_sucursal(
+                {"tenant_id": tenant_id, "created_at": rango, "tipo": "ABONO", "anulada": {"$ne": True}},
+                sucursal_id,
+            )
+        ).to_list()
+        cobros_creditos = sum((_d(c.monto) for c in creditos), _CERO)
+
+        gastos = await CajaMovimiento.find(
+            _con_sucursal({"tenant_id": tenant_id, "fecha": rango, "subtipo": {"$in": _GASTO_SUBTIPOS}}, sucursal_id)
+        ).to_list()
+        gastos_operativos = sum((-_signo_caja(g) for g in gastos), _CERO)
+
+        compras = await PurchaseReception.find(
+            _con_sucursal(
+                {"tenant_id": tenant_id, "fecha_recepcion": rango, "estado_pago": "PAGADO"},
+                sucursal_id,
+            )
+        ).to_list()
+        pagos_proveedores = sum((_d(c.total_real) for c in compras), _CERO)
+
+        flujo_neto = cobros_ventas + cobros_creditos - gastos_operativos - pagos_proveedores
+
         return {
             "operativas": {
-                "cobros_ventas": float(cobros_ventas),
-                "cobros_creditos": float(cobros_creditos),
-                "pagos_proveedores": float(pagos_proveedores),
-                "gastos_operativos": float(gastos_operativos),
-                "flujo_neto": float(flujo_neto_operativo)
+                "cobros_ventas": _f(cobros_ventas),
+                "cobros_creditos": _f(cobros_creditos),
+                "pagos_proveedores": _f(pagos_proveedores),
+                "gastos_operativos": _f(gastos_operativos),
+                "flujo_neto": _f(flujo_neto),
             },
-            "inversion": {
-                "total": float(total_inversion)
-            },
-            "financiamiento": {
-                "total": float(total_financiamiento)
-            },
-            "variacion_neta": float(variacion_neta)
+            "inversion": {"total": 0.0},
+            "financiamiento": {"total": 0.0},
+            "variacion_neta": _f(flujo_neto),
         }
