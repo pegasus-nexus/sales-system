@@ -25,13 +25,26 @@ jobs:
   integrity-tests:
     name: Data Integrity & View Tests
     runs-on: ubuntu-latest
-    services:
-      mongodb:
-        image: mongo:6.0
-        ports:
-          - 27017:27017
     steps:
       - uses: actions/checkout@v4
+      - name: Start MongoDB (single-node replica set rs0)
+        # Los service containers no aceptan `command`, asi que mongo corre como step.
+        # El nucleo contable publica asientos dentro de transacciones: requieren replica set.
+        run: |
+          docker run -d --name mongodb -p 27017:27017 mongo:7 --replSet rs0 --bind_ip_all
+          for i in $(seq 1 30); do
+            docker exec mongodb mongosh --quiet --eval 'db.runCommand({ping: 1}).ok' >/dev/null 2>&1 && break
+            echo "Waiting for mongod..."; sleep 1
+          done
+          docker exec mongodb mongosh --quiet --eval 'rs.initiate({_id: "rs0", members: [{_id: 0, host: "127.0.0.1:27017"}]})'
+          for i in $(seq 1 30); do
+            if [ "$(docker exec mongodb mongosh --quiet --eval 'db.hello().isWritablePrimary')" = "true" ]; then
+              docker exec mongodb mongosh --quiet --eval 'print("Replica set listo: " + db.hello().setName)'
+              exit 0
+            fi
+            echo "Waiting for PRIMARY..."; sleep 1
+          done
+          echo "MongoDB replica set did not become PRIMARY in time"; docker logs mongodb | tail -50; exit 1
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
@@ -40,24 +53,9 @@ jobs:
         run: |
           pip install pytest pytest-asyncio httpx
           if [ -f backend/requirements.txt ]; then pip install -r backend/requirements.txt; fi
-      - name: Wait for MongoDB
-        run: |
-          python -c '
-          import socket, time
-          for i in range(15):
-              try:
-                  with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-                      s.settimeout(1)
-                      s.connect(("127.0.0.1", 27017))
-                      print("MongoDB is up and running!")
-                      exit(0)
-              except Exception:
-                  time.sleep(1)
-          exit(1)
-          '
       - name: Run Module Tests (POS, Ventas, Caja, Inventario, Reporte)
         env:
-          MONGO_URI: "mongodb://127.0.0.1:27017/salessystem_test"
+          MONGO_URI: "mongodb://127.0.0.1:27017/salessystem_test?directConnection=true"
           PYTHONPATH: "backend"
         run: |
           cd backend
