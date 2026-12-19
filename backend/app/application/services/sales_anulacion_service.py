@@ -291,6 +291,9 @@ class SalesAnulacionService:
                         ContabilidadIntegracion,
                     )
                     await ContabilidadIntegracion.revertir_venta(sale, motivo, current_user, session)
+                    from app.application.services import planes_contabilidad
+                    if motivo != "ERROR_COBRO":
+                        await planes_contabilidad.anular_planes_de_venta(sale, motivo, current_user, session)
 
 
 
@@ -366,6 +369,8 @@ class SalesAnulacionService:
                         )
                         await SalesAnulacionService._get_sale_repo().add(new_sale, session=session)
                         await ContabilidadIntegracion.registrar_venta(new_sale, current_user, session)
+                        # Solo cambió el medio de pago: el cliente conserva sus planes.
+                        await planes_contabilidad.reasignar_planes(sale, new_sale_id, session)
 
                         if new_sale.cliente_id:
                             from beanie.operators import Inc, Set

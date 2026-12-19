@@ -123,7 +123,7 @@ class SalesService:
                             raise HTTPException(status_code=404, detail=f"Producto {item.producto_id} no encontrado")
 
                         if getattr(product, "meal_plan_template_id", None):
-                            meal_plans_to_create.append((product.meal_plan_template_id, item.cantidad))
+                            meal_plans_to_create.append((product.meal_plan_template_id, item.cantidad, str(product.id)))
 
                         # Resolver almacen_id: el ítem tiene precedencia sobre el global de la venta
                         item_almacen_id = item.almacen_id or sale_in.almacen_id or "default"
@@ -483,29 +483,9 @@ class SalesService:
                             await CreditoService.registrar_deuda_desde_venta(sale, monto_deuda, sale.cliente_id, session=session)
 
                     if meal_plans_to_create:
-                        if not sale.cliente_id:
-                            raise HTTPException(status_code=400, detail="No puedes vender un Plan sin asignar la venta a un cliente.")
-                        from app.domain.models.client_meal_plan import ClientMealPlan
-                        from app.domain.models.meal_plan_template import (
-                            MealPlanTemplate,
-                        )
-                        for template_id, cantidad_vendida in meal_plans_to_create:
-                            template = await MealPlanTemplate.get(template_id, session=session)
-                            if not template:
-                                raise HTTPException(status_code=404, detail=f"Plantilla de Plan {template_id} no encontrada.")
-
-                            for _ in range(cantidad_vendida):
-                                new_plan = ClientMealPlan(
-                                    tenant_id=tenant_id,
-                                    cliente_id=sale.cliente_id,
-                                    template_id=template_id,
-                                    sale_id=str(sale.id),
-                                    fecha_inicio=datetime.now(UTC),
-                                    fecha_fin_estimada=datetime.now(UTC) + timedelta(days=template.dias_vigencia),
-                                    comidas_totales=template.cantidad_comidas,
-                                    comidas_consumidas=0
-                                )
-                                await new_plan.insert(session=session)
+                        # Plan prepagado: se crea con su valor y ese valor pasa a Ingresos diferidos.
+                        from app.application.services.planes_contabilidad import crear_planes_desde_venta
+                        await crear_planes_desde_venta(sale, meal_plans_to_create, tenant_id, current_user, session)
 
                     _SUBTIPO_MAP = {
                         "EFECTIVO": SubtipoMovimiento.VENTA_EFECTIVO,

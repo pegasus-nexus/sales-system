@@ -362,3 +362,42 @@ def asiento_egreso_fondo_promocion(mov) -> AsientoBorrador:
     b.debe(monto, rol=R.GASTOS_CAJA, descripcion=mov.descripcion)
     b.haber(monto, rol=rol_por_metodo(mov.metodo_pago), descripcion="Salida del fondo de promoción")
     return b
+
+
+# ── Planes prepagados (Fase 3b) ─────────────────────────────────────────────
+# La venta del plan acredita Ventas por el total del ticket; este asiento pasa la
+# parte del plan a Ingresos diferidos (pasivo: se le deben comidas al cliente) y
+# cada comida entregada la devuelve a Ventas.
+
+def asiento_diferimiento_plan(plan, valor: Decimal, sucursal_id: str | None, fecha) -> AsientoBorrador:
+    b = AsientoBorrador(
+        diario=TipoDiario.VENTAS,
+        fecha=fecha,
+        descripcion=f"Plan prepagado {_ref(plan.id)}: ingreso diferido ({plan.comidas_totales} comidas)",
+        sucursal_id=sucursal_id,
+        referencia_tipo="PLAN_COMIDAS",
+        referencia_id=str(plan.id),
+        clave_idempotencia=f"PLAN_DIFERIDO:{plan.id}",
+    )
+    valor = redondear(valor)
+    b.debe(valor, rol=R.VENTAS, descripcion="Plan cobrado por adelantado")
+    b.haber(valor, rol=R.INGRESOS_DIFERIDOS, descripcion="Comidas por entregar",
+            tercero_id=plan.cliente_id, tercero_tipo="CLIENTE")
+    return b
+
+
+def asiento_consumo_plan(plan, schedule_id: str, monto: Decimal, sucursal_id: str | None, fecha) -> AsientoBorrador:
+    b = AsientoBorrador(
+        diario=TipoDiario.VENTAS,
+        fecha=fecha,
+        descripcion=f"Comida entregada del plan {_ref(plan.id)}",
+        sucursal_id=sucursal_id,
+        referencia_tipo="PLAN_CONSUMO",
+        referencia_id=str(schedule_id),
+        clave_idempotencia=f"PLAN_CONSUMO:{schedule_id}",
+    )
+    monto = redondear(monto)
+    b.debe(monto, rol=R.INGRESOS_DIFERIDOS, descripcion="Comida entregada",
+           tercero_id=plan.cliente_id, tercero_tipo="CLIENTE")
+    b.haber(monto, rol=R.VENTAS, descripcion="Ingreso reconocido por comida entregada")
+    return b

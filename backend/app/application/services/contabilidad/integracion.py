@@ -165,3 +165,20 @@ class ContabilidadIntegracion:
     @staticmethod
     async def registrar_egreso_fondo_promocion(mov, user, session) -> AsientoContable | None:
         return await _publicar(mov.tenant_id, reglas.asiento_egreso_fondo_promocion(mov), user, session)
+
+    # ── Planes prepagados (Fase 3b) ────────────────────────────────────────
+    @staticmethod
+    async def registrar_diferimiento_plan(plan, valor, sucursal_id, user, session) -> AsientoContable | None:
+        borrador = reglas.asiento_diferimiento_plan(plan, valor, sucursal_id, plan.fecha_inicio)
+        return await _publicar(plan.tenant_id, borrador, user, session)
+
+    @staticmethod
+    async def registrar_consumo_plan(plan, schedule_id, monto, fecha, user, session) -> AsientoContable | None:
+        borrador = reglas.asiento_consumo_plan(plan, schedule_id, monto, plan.sucursal_id, fecha)
+        return await _publicar(plan.tenant_id, borrador, user, session)
+
+    @staticmethod
+    async def revertir_diferimiento_plan(plan, motivo: str, user, session) -> AsientoContable | None:
+        return await _revertir_por_clave(
+            plan.tenant_id, f"PLAN_DIFERIDO:{plan.id}", f"Anulación de plan ({motivo})", user, session
+        )

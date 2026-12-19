@@ -15,7 +15,7 @@ from app.domain.models.contabilidad import (
     TipoCuenta as T,
 )
 
-VERSION_PLAN = "bo-pyme-comercial-2026.2"
+VERSION_PLAN = "bo-pyme-comercial-2026.3"
 
 # (codigo, nombre, tipo, naturaleza, es_detalle)
 _CUENTAS: list[tuple[str, str, T, N, bool]] = [
@@ -72,6 +72,7 @@ ROLES_POR_DEFECTO: dict[str, str] = {
     R.GASTOS_CAJA.value: "5.2",
     R.MERMAS_INVENTARIO.value: "5.5",
     R.INVENTARIO_EN_TRANSITO.value: "1.1.8",
+    R.INGRESOS_DIFERIDOS.value: "2.1.4",
 }
 
 

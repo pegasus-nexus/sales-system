@@ -4,6 +4,8 @@ from datetime import datetime, timezone
 from typing import Optional
 from enum import Enum
 
+from .base import DecimalMoney
+
 class ClientMealPlanStatus(str, Enum):
     ACTIVO = "ACTIVO"
     FINALIZADO = "FINALIZADO"
@@ -22,6 +24,10 @@ class ClientMealPlan(Document):
     comidas_totales: int
     comidas_consumidas: int = 0
     estado: ClientMealPlanStatus = ClientMealPlanStatus.ACTIVO
+    # Contabilidad (Fase 3b): valor cobrado por adelantado y cuánto ya se reconoció como venta.
+    sucursal_id: Optional[str] = None
+    valor_diferido: Optional[DecimalMoney] = None
+    ingreso_reconocido: DecimalMoney = DecimalMoney("0")
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
     class Settings:

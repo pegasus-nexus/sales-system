@@ -13,6 +13,8 @@ from app.domain.models.meal_schedule import MealSchedule, MealScheduleStatus
 from app.domain.models.client_meal_plan import ClientMealPlanStatus
 from app.domain.models.inventario import InventoryLog, TipoMovimiento
 from app.domain.models.product import Product
+from app.utils.errors import reintentar_transitorio
+from app.utils.sucursal_scope import es_global
 from app.domain.models.user import User
 
 logger = logging.getLogger("ProductionService")
@@ -91,67 +93,67 @@ class ProductionService:
         }
 
     async def mark_as_delivered(self, tenant_id: str, sucursal_id: str, schedule_id: str, current_user: User) -> MealSchedule:
+        """Entrega un bowl: descuenta ingredientes, suma la comida al plan y reconoce su ingreso.
+
+        Todo va en la transacción de la UoW, leyendo dentro de ella: dos entregas
+        simultáneas chocan (WriteConflict) y la repetida ve el estado nuevo.
         """
-        Marca un MealSchedule como ENTREGADO y hace la deducción atómica de inventario.
-        """
+        return await reintentar_transitorio(
+            lambda: self._entregar_una_vez(tenant_id, sucursal_id, schedule_id, current_user), "entrega_bowl"
+        )
+
+    async def _entregar_una_vez(self, tenant_id: str, sucursal_id: str, schedule_id: str, current_user: User) -> MealSchedule:
+        from app.application.services.planes_contabilidad import reconocer_comida
+
         async with self.uow:
-            schedule = await self.schedule_repo.get_by_id(schedule_id)
+            session = self.uow.session
+            schedule = await self.schedule_repo.get_by_id(schedule_id, session=session)
             if not schedule or schedule.tenant_id != tenant_id:
                 raise HTTPException(status_code=404, detail="MealSchedule no encontrado")
-
             if schedule.estado != MealScheduleStatus.PROGRAMADO:
-                raise HTTPException(status_code=400, detail=f"No se puede entregar un bowl que está {schedule.estado}")
+                raise HTTPException(status_code=409, detail=f"No se puede entregar un bowl que está {schedule.estado}")
 
-            if not schedule.recetas_ids:
-                schedule.estado = MealScheduleStatus.ENTREGADO
-                schedule.entregado_at = datetime.now(timezone.utc)
-                await self.schedule_repo.update(schedule)
-                return schedule
+            plan = await self.client_plan_repo.get_by_id(schedule.client_meal_plan_id, session=session)
+            if not plan or plan.tenant_id != tenant_id:
+                raise HTTPException(status_code=404, detail="Plan de comida no encontrado")
+            if plan.estado != ClientMealPlanStatus.ACTIVO:
+                raise HTTPException(status_code=409, detail=f"El plan está {plan.estado.value}: no se pueden entregar comidas")
+            if not es_global(current_user) and plan.sucursal_id and plan.sucursal_id != current_user.sucursal_id:
+                raise HTTPException(status_code=403, detail="El plan pertenece a otra sucursal")
 
-            ingredients = await self.ingredient_repo.get_by_recipe_ids(tenant_id, schedule.recetas_ids, session=self.uow.session)
-
-            almacenes_sucursal = await self.almacen_repo.get_by_sucursal(tenant_id, sucursal_id, session=self.uow.session)
+            # Sin recetas no hay ingredientes que descontar, pero la comida igual cuenta para el plan.
+            ingredients = (
+                await self.ingredient_repo.get_by_recipe_ids(tenant_id, schedule.recetas_ids, session=session)
+                if schedule.recetas_ids else []
+            )
+            almacenes_sucursal = await self.almacen_repo.get_by_sucursal(tenant_id, sucursal_id, session=session)
             almacen_map = {a.tipo: str(a.id) for a in almacenes_sucursal}
 
             for ing in ingredients:
                 almacen_id = almacen_map.get(ing.tipo_almacen_origen, "default")
-                
                 updated_inv = await self.inventory_repo.deduct_inventory_atomic(
-                    tenant_id=tenant_id,
-                    sucursal_id=sucursal_id,
-                    almacen_id=almacen_id,
-                    producto_id=ing.producto_id,
-                    cantidad=ing.cantidad,
-                    session=self.uow.session
+                    tenant_id=tenant_id, sucursal_id=sucursal_id, almacen_id=almacen_id,
+                    producto_id=ing.producto_id, cantidad=ing.cantidad, session=session,
                 )
-
-                log = InventoryLog(
-                    tenant_id=tenant_id,
-                    sucursal_id=sucursal_id,
-                    almacen_id=almacen_id,
-                    producto_id=ing.producto_id,
+                await self.inventory_log_repo.add(InventoryLog(
+                    tenant_id=tenant_id, sucursal_id=sucursal_id, almacen_id=almacen_id, producto_id=ing.producto_id,
                     descripcion=f"Ingrediente descontado para receta {ing.recipe_id}",
-                    tipo_movimiento=TipoMovimiento.SALIDA_MANUAL,
-                    cantidad_movida=-ing.cantidad,
+                    tipo_movimiento=TipoMovimiento.SALIDA_MANUAL, cantidad_movida=-ing.cantidad,
                     stock_resultante=updated_inv.get("cantidad", -ing.cantidad) if updated_inv else -ing.cantidad,
-                    usuario_id=str(current_user.id),
-                    usuario_nombre=current_user.full_name or current_user.username,
-                    notas=f"Bowl entregado. Schedule: {schedule_id}",
-                    referencia_id=schedule_id
-                )
-                await self.inventory_log_repo.add(log) # Esto internamente no pasa la sesion, habra que arreglarlo en MongoBaseRepository
+                    usuario_id=str(current_user.id), usuario_nombre=current_user.full_name or current_user.username,
+                    notas=f"Bowl entregado. Schedule: {schedule_id}", referencia_id=schedule_id,
+                ), session=session)
 
             schedule.estado = MealScheduleStatus.ENTREGADO
             schedule.entregado_at = datetime.now(timezone.utc)
-            await self.schedule_repo.update(schedule)
+            await self.schedule_repo.update(schedule, session=session)
 
-            plan = await self.client_plan_repo.get_by_id(schedule.client_meal_plan_id)
-            if plan:
-                plan.comidas_consumidas += 1
-                if plan.comidas_consumidas >= plan.comidas_totales:
-                    plan.estado = ClientMealPlanStatus.FINALIZADO
-                await self.client_plan_repo.update(plan)
-
+            plan.comidas_consumidas += 1
+            if plan.comidas_consumidas >= plan.comidas_totales:
+                plan.estado = ClientMealPlanStatus.FINALIZADO
+            # Ingreso diferido → venta por la comida entregada (misma transacción).
+            await reconocer_comida(plan, schedule_id, current_user, session)
+            await self.client_plan_repo.update(plan, session=session)
             return schedule
 
     async def update_meal_schedule(self, tenant_id: str, schedule_id: str, recetas_ids: List[str] = None, estado: MealScheduleStatus = None, motivo_postergacion: str = None) -> MealSchedule:
@@ -161,6 +163,11 @@ class ProductionService:
 
         if schedule.estado == MealScheduleStatus.ENTREGADO:
             raise HTTPException(status_code=400, detail="No se puede editar un bowl que ya fue entregado")
+        # La entrega solo ocurre por mark_as_delivered (stock, plan e ingreso juntos).
+        if estado == MealScheduleStatus.ENTREGADO:
+            raise HTTPException(status_code=400, detail="Usa la acción de entregar para marcar un bowl como entregado")
+        if estado == MealScheduleStatus.PROGRAMADO and schedule.estado == MealScheduleStatus.CANCELADO:
+            raise HTTPException(status_code=400, detail="Un bowl cancelado no se puede reprogramar")
 
         if recetas_ids is not None:
             schedule.recetas_ids = recetas_ids
