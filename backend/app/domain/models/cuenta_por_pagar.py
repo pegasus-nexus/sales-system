@@ -3,6 +3,8 @@ from beanie import Document
 from pydantic import BaseModel, Field
 from datetime import datetime, timezone
 from enum import Enum
+from bson import ObjectId
+
 from .base import DecimalMoney
 
 class MetodoPagoCompra(str, Enum):
@@ -19,7 +21,8 @@ class EstadoCuentaPorPagar(str, Enum):
     CANCELADO = "CANCELADO"
 
 class TransaccionPagoProveedor(BaseModel):
-    id_transaccion: str = Field(default_factory=lambda: datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S"))
+    # ObjectId: único aunque haya dos pagos en el mismo segundo (forma parte de la clave del asiento).
+    id_transaccion: str = Field(default_factory=lambda: str(ObjectId()))
     fecha_pago: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     monto: DecimalMoney
     metodo_pago: str
@@ -57,5 +60,6 @@ class CuentaPorPagar(Document):
             "tenant_id",
             "sucursal_id",
             "proveedor_id",
-            "estado"
+            "estado",
+            "purchase_reception_id",
         ]

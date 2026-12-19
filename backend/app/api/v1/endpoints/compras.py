@@ -5,6 +5,7 @@ from app.domain.models.user import User, UserRole
 from app.application.services.compra_service import CompraService
 from app.domain.models.compra import PurchaseOrder, PurchaseOrderItem, PurchaseReception, PurchaseReceptionItem
 from app.domain.schemas.compra import PurchaseOrderCreate, PurchaseOrderUpdateStatus, PurchaseReceptionCreate
+from app.domain.schemas.cuentas_por_pagar import AnularCompraRequest
 
 router = APIRouter()
 
@@ -195,3 +196,15 @@ async def list_purchase_receptions(
     """
     tenant_id = current_user.tenant_id or "default"
     return await service.list_purchase_receptions(tenant_id, sucursal_id)
+
+
+@router.post("/receptions/{reception_id}/anular", response_model=PurchaseReception)
+async def anular_purchase_reception(
+    reception_id: str,
+    body: AnularCompraRequest,
+    current_user: User = Depends(require_roles([UserRole.SUPERADMIN, UserRole.ADMIN_MATRIZ, UserRole.ADMIN_SUCURSAL])),
+):
+    """Anula una recepción: retira el stock, cancela la deuda y revierte el asiento (soft)."""
+    from app.application.services.anulacion_compra_service import AnulacionCompraService
+
+    return await AnulacionCompraService.anular(current_user.tenant_id or "", reception_id, body.motivo, current_user)

@@ -85,6 +85,12 @@ class PurchaseReception(Document):
     es_historico: bool = False
     creado_por: str  # usuario_id
 
+    # Anulación (soft): la recepción nunca se borra; queda marcada y revertida.
+    estado: str = "ACTIVA"  # ACTIVA | ANULADA
+    anulada_at: Optional[datetime] = None
+    anulada_por: Optional[str] = None
+    motivo_anulacion: Optional[str] = None
+
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
     class Settings:

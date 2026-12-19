@@ -1,11 +1,62 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import { getPurchaseReceptions, getProveedores } from '../api/api';
+import { anularRecepcionCompra } from '../api/cuentasPorPagar';
 import { useAuthStore } from '../store/authStore';
 import { 
-    PackageCheck, PackageOpen, Loader2, Printer
+    PackageCheck, PackageOpen, Loader2, Printer, Ban
 } from 'lucide-react';
 import ComprobanteCompraModal from '../components/inventario/ComprobanteCompraModal';
+
+const ROLES_ANULAR = ['SUPERADMIN', 'ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL'];
+
+interface RecepcionAnulable {
+    _id: string;
+    numero_documento: string;
+    proveedor_nombre: string;
+}
+
+function ModalAnular({ recepcion, onClose }: { recepcion: RecepcionAnulable; onClose: () => void }) {
+    const qc = useQueryClient();
+    const [motivo, setMotivo] = useState('');
+    const anular = useMutation({
+        mutationFn: () => anularRecepcionCompra(recepcion._id, motivo.trim()),
+        onSuccess: () => {
+            toast.success('Compra anulada: stock, deuda y asiento revertidos');
+            qc.invalidateQueries({ queryKey: ['purchase_receptions'] });
+            qc.invalidateQueries({ queryKey: ['cuentas_por_pagar'] });
+            onClose();
+        },
+    });
+    return (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+            <div className="bg-white rounded-3xl w-full max-w-md p-6 shadow-xl">
+                <h2 className="text-xl font-black text-gray-900">Anular compra</h2>
+                <p className="text-sm text-gray-500 mb-4">{recepcion.proveedor_nombre} · Doc {recepcion.numero_documento}</p>
+                <p className="text-sm text-gray-700 mb-3">
+                    Se retirará del stock lo que ingresó, se cancelará la deuda y se registrará el contra-asiento.
+                    No se puede si la mercadería ya se vendió o si la deuda tiene pagos.
+                </p>
+                <textarea
+                    className="w-full p-3 border border-gray-200 rounded-xl outline-none focus:ring-2 focus:ring-black text-gray-900 bg-white"
+                    rows={3} maxLength={300} placeholder="Motivo de la anulación" value={motivo}
+                    onChange={(e) => setMotivo(e.target.value)}
+                />
+                <div className="flex gap-3 mt-4">
+                    <button onClick={onClose} className="flex-1 py-3 rounded-xl border border-gray-200 font-bold text-gray-700">Volver</button>
+                    <button
+                        disabled={motivo.trim().length < 3 || anular.isPending}
+                        onClick={() => anular.mutate()}
+                        className="flex-1 py-3 rounded-xl bg-red-600 text-white font-bold disabled:opacity-40 flex items-center justify-center gap-2"
+                    >
+                        {anular.isPending && <Loader2 className="w-4 h-4 animate-spin" />} Anular
+                    </button>
+                </div>
+            </div>
+        </div>
+    );
+}
 
 export default function RecepcionesCompraPage() {
     const { user } = useAuthStore();
@@ -17,6 +68,8 @@ export default function RecepcionesCompraPage() {
     
     // Printable Voucher Modal
     const [selectedReception, setSelectedReception] = useState<any>(null);
+    const [anulando, setAnulando] = useState<RecepcionAnulable | null>(null);
+    const puedeAnular = ROLES_ANULAR.includes(user?.role || '');
 
     const { data: receptions = [], isLoading } = useQuery({
         queryKey: ['purchase_receptions', sucursalId],
@@ -35,6 +88,7 @@ export default function RecepcionesCompraPage() {
             case 'PENDIENTE': return 'bg-orange-100 text-orange-700';
             case 'VENCIDO': return 'bg-red-100 text-red-700';
             case 'PARCIAL': return 'bg-blue-100 text-blue-700';
+            case 'ANULADO': return 'bg-gray-200 text-gray-500 line-through';
             default: return 'bg-gray-100 text-gray-700';
         }
     };
@@ -126,6 +180,15 @@ export default function RecepcionesCompraPage() {
                                             >
                                                 <Printer size={20} />
                                             </button>
+                                            {puedeAnular && r.estado !== 'ANULADA' && (
+                                                <button
+                                                    onClick={() => setAnulando({ _id: r._id, numero_documento: r.numero_documento, proveedor_nombre: r.proveedor_nombre })}
+                                                    className="p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition-colors"
+                                                    title="Anular compra"
+                                                >
+                                                    <Ban size={20} />
+                                                </button>
+                                            )}
                                         </td>
                                     </tr>
                                 ))}
@@ -142,6 +205,8 @@ export default function RecepcionesCompraPage() {
                     </div>
                 </div>
             )}
+
+            {anulando && <ModalAnular recepcion={anulando} onClose={() => setAnulando(null)} />}
 
             {/* Modal de Comprobante */}
             {selectedReception && (

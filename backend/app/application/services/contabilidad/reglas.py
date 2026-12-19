@@ -257,3 +257,39 @@ def asiento_traslado_recepcion(traslado, recibido: Decimal, faltante: Decimal, f
     b.debe(faltante, rol=R.MERMAS_INVENTARIO, descripcion="Faltante en traslado")
     b.haber(recibido + faltante, rol=R.INVENTARIO_EN_TRANSITO, descripcion="Salida de tránsito")
     return b
+
+
+# ── Proveedores (Fase 3b) ───────────────────────────────────────────────────
+
+_ROL_POR_PAGO_PROVEEDOR = {
+    "EFECTIVO": R.CAJA_EFECTIVO,
+    "QR": R.BANCO_QR,
+    "TRANSFERENCIA": R.BANCO_QR,
+    "BANCO": R.BANCO_QR,
+}
+
+METODOS_PAGO_PROVEEDOR = frozenset(_ROL_POR_PAGO_PROVEEDOR)
+
+
+def asiento_pago_proveedor(cxp, pago) -> AsientoBorrador:
+    """Pago (total o parcial) de una cuenta por pagar: baja la deuda contra caja/banco."""
+    rol_medio = _ROL_POR_PAGO_PROVEEDOR.get(str(pago.metodo_pago).upper().strip())
+    if rol_medio is None:
+        raise ContabilidadError(f"Método de pago a proveedor sin cuenta contable: {pago.metodo_pago}.")
+    monto = redondear(pago.monto)
+    diario = TipoDiario.CAJA if rol_medio == R.CAJA_EFECTIVO else TipoDiario.BANCO
+    b = AsientoBorrador(
+        diario=diario,
+        fecha=pago.fecha_pago,
+        descripcion=f"Pago a {cxp.proveedor_nombre} (Doc {cxp.numero_documento})",
+        sucursal_id=cxp.sucursal_id,
+        referencia_tipo="PAGO_PROVEEDOR",
+        referencia_id=str(cxp.id),
+        clave_idempotencia=f"PAGO_PROVEEDOR:{cxp.id}:{pago.id_transaccion}",
+    )
+    b.debe(
+        monto, rol=R.CXP_PROVEEDORES, descripcion=f"Pago Doc {cxp.numero_documento}",
+        tercero_id=cxp.proveedor_id, tercero_tipo="PROVEEDOR",
+    )
+    b.haber(monto, rol=rol_medio, descripcion=f"Pago a proveedor ({pago.metodo_pago})")
+    return b

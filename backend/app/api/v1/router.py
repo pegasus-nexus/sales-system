@@ -22,6 +22,7 @@ from app.api.v1.endpoints import (
     categories,
     clientes,
     compras,
+    cuentas_por_pagar,
     comunidad,
     contabilidad,
     contabilidad_reportes,
@@ -110,6 +111,7 @@ api_router.include_router(meal_plans.router, tags=["meal_plans"])
 api_router.include_router(production.router, tags=["production"])
 api_router.include_router(fidelizacion.router, prefix="/fidelizacion", tags=["fidelizacion"])
 api_router.include_router(compras.router, prefix="/compras", tags=["compras"])
+api_router.include_router(cuentas_por_pagar.router, prefix="/cuentas-por-pagar", tags=["cuentas_por_pagar"])
 api_router.include_router(conteos_fisicos.router, prefix="/conteos-fisicos", tags=["conteos_fisicos"])
 api_router.include_router(lotes.router, prefix="/lotes", tags=["lotes"])
 api_router.include_router(whatsapp.router, prefix="/whatsapp", tags=["whatsapp"])
