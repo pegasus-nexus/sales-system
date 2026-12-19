@@ -33,13 +33,27 @@ jobs:
   backend-hardening-gates:
     name: 🔒 Backend Hardening & BI Regression Gates (Ejes 1-6)
     runs-on: ubuntu-latest
-    services:
-      mongodb:
-        image: mongo:6.0
-        ports:
-          - 27017:27017
     steps:
       - uses: actions/checkout@v3
+
+      - name: Start MongoDB (single-node replica set rs0)
+        # Los service containers no aceptan `command`, asi que mongo corre como step.
+        # El nucleo contable publica asientos dentro de transacciones: requieren replica set.
+        run: |
+          docker run -d --name mongodb -p 27017:27017 mongo:7 --replSet rs0 --bind_ip_all
+          for i in $(seq 1 30); do
+            docker exec mongodb mongosh --quiet --eval 'db.runCommand({ping: 1}).ok' >/dev/null 2>&1 && break
+            echo "Waiting for mongod..."; sleep 1
+          done
+          docker exec mongodb mongosh --quiet --eval 'rs.initiate({_id: "rs0", members: [{_id: 0, host: "127.0.0.1:27017"}]})'
+          for i in $(seq 1 30); do
+            if [ "$(docker exec mongodb mongosh --quiet --eval 'db.hello().isWritablePrimary')" = "true" ]; then
+              docker exec mongodb mongosh --quiet --eval 'print("Replica set listo: " + db.hello().setName)'
+              exit 0
+            fi
+            echo "Waiting for PRIMARY..."; sleep 1
+          done
+          echo "MongoDB replica set did not become PRIMARY in time"; docker logs mongodb | tail -50; exit 1
 
       - name: Setup Python 3.11
         uses: actions/setup-python@v4
@@ -55,7 +69,7 @@ jobs:
 
       - name: Run Master Hardening & CI/CD Gate Suite
         env:
-          MONGODB_URL: "mongodb://127.0.0.1:27017/sales_system_test"
+          MONGODB_URL: "mongodb://127.0.0.1:27017/sales_system_test?directConnection=true"
           MONGODB_DB_NAME: "sales_system_test"
           JWT_SECRET_KEY: "ci-test-jwt-secret-key-at-least-32-chars-long"
           BUSINESS_TIMEZONE: "America/La_Paz"
