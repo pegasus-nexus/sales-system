@@ -44,6 +44,8 @@ _TIPOS_POR_ROL: dict[RolContable, set[TipoCuenta]] = {
     RolContable.OTROS_INGRESOS: {TipoCuenta.INGRESO},
     RolContable.COSTO_VENTAS: {TipoCuenta.COSTO},
     RolContable.GASTOS_CAJA: {TipoCuenta.GASTO, TipoCuenta.COSTO},
+    RolContable.MERMAS_INVENTARIO: {TipoCuenta.GASTO, TipoCuenta.COSTO},
+    RolContable.INVENTARIO_EN_TRANSITO: {TipoCuenta.ACTIVO},
 }
 
 

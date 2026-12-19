@@ -228,7 +228,7 @@ const ActiveConteoView = ({ conteoId, onBack }: { conteoId: string, onBack: () =
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['conteos'] });
             queryClient.invalidateQueries({ queryKey: ['conteo', conteoId] });
-            toast.success('Conteo finalizado y reporte generado con éxito');
+            toast.success('Conteo finalizado: stock ajustado y asiento registrado');
         },
         onError: (err: any) => toast.error(err.message || 'Error al finalizar')
     });
@@ -305,7 +305,7 @@ const ActiveConteoView = ({ conteoId, onBack }: { conteoId: string, onBack: () =
                         </button>
                         <button 
                             onClick={async () => {
-                                if(await confirmModal({title: 'Finalizar Conteo', message: '¿Finalizar conteo? Ya no podrás editarlo y se generará el reporte definitivo.', type: 'warning'})) {
+                                if(await confirmModal({title: 'Finalizar Conteo', message: '¿Finalizar conteo? Las diferencias contadas se aplicarán al stock y se registrará el asiento de mermas o sobrantes. Ya no podrás editarlo.', type: 'warning'})) {
                                     finishMutation.mutate();
                                 }
                             }}

@@ -1,5 +1,7 @@
 from app.infrastructure.db import get_client
 import io
+import math
+from decimal import Decimal
 import pandas as pd
 from typing import Optional, Dict, Any
 from fastapi import HTTPException
@@ -9,82 +11,125 @@ from app.domain.models.inventario import Inventario, InventoryLog, TipoMovimient
 from app.domain.models.product import Product
 from app.domain.models.user import User, UserRole
 from app.domain.schemas.inventario import AjusteInventario
-from app.utils.errors import InventarioErrors, handle_service_error
+from app.utils.errors import InventarioErrors, handle_service_error, retry_on_write_conflict
+from app.utils.sucursal_scope import exigir_sucursal
+from app.utils.errors import ConflictoTransitorio
+from pymongo.errors import DuplicateKeyError
 
 class InventarioService:
 
     @staticmethod
-    async def ajustar_inventario(ajuste: AjusteInventario, sucursal_id: str, current_user: User) -> Dict[str, Any]:
+    async def ajustar_inventario(
+        ajuste: AjusteInventario, sucursal_id: str, current_user: User, almacen_id: str = "default",
+    ) -> Dict[str, Any]:
+        """Ajuste manual (entrada, salida o fijar stock) con kárdex y asiento en una transacción."""
         if current_user.role not in [UserRole.ADMIN_MATRIZ, UserRole.ADMIN_SUCURSAL, UserRole.SUPERVISOR, UserRole.VENDEDOR, UserRole.SUPERADMIN]:
             raise HTTPException(status_code=403, detail=InventarioErrors.SIN_PERMISO)
-
         if ajuste.cantidad < 0:
             raise HTTPException(status_code=400, detail="La cantidad del ajuste debe ser un valor absoluto (positivo o cero).")
+        if ajuste.tipo not in ("ENTRADA", "SALIDA", "AJUSTE"):
+            raise HTTPException(status_code=400, detail=InventarioErrors.TIPO_INVALIDO)
+        if not math.isfinite(ajuste.cantidad) or ajuste.cantidad > 1_000_000:
+            raise HTTPException(status_code=400, detail="Cantidad de ajuste inválida.")
+        await exigir_sucursal(current_user, sucursal_id)
 
         tenant_id = current_user.tenant_id or "default"
-
         product = await Product.get(ajuste.producto_id)
-        if not product or (current_user.role != UserRole.SUPERADMIN and product.tenant_id != tenant_id):
+        # También para SUPERADMIN: el stock y el asiento se escriben en su tenant.
+        if not product or product.tenant_id != tenant_id:
             raise HTTPException(status_code=404, detail=InventarioErrors.PRODUCTO_NO_ENCONTRADO)
 
-        client = get_client()
-        
-        async with await client.start_session() as session:
+        return await retry_on_write_conflict(
+            lambda: InventarioService._ajustar_una_vez(ajuste, sucursal_id, almacen_id, tenant_id, product, current_user)
+        )
+
+    @staticmethod
+    async def _ajustar_una_vez(ajuste, sucursal_id, almacen_id, tenant_id, product, current_user) -> Dict[str, Any]:
+        from datetime import datetime, timezone
+
+        from pymongo import ReturnDocument
+
+        from app.application.services.contabilidad.integracion import ContabilidadIntegracion
+
+        motor_coll = Inventario.get_pymongo_collection()
+        base_query = {"tenant_id": tenant_id, "sucursal_id": sucursal_id, "producto_id": ajuste.producto_id}
+        search_query = dict(base_query)
+        if almacen_id == "default":
+            # Tolera documentos antiguos sin almacen_id (auto-sanación).
+            search_query["$or"] = [{"almacen_id": "default"}, {"almacen_id": {"$exists": False}}, {"almacen_id": None}]
+        else:
+            search_query["almacen_id"] = almacen_id
+
+        async with await get_client().start_session() as session:
             async with session.start_transaction():
-                from pymongo import ReturnDocument
-                from datetime import datetime, timezone
-
-                motor_coll = Inventario.get_pymongo_collection()
-                query = {
-                    "tenant_id": tenant_id,
-                    "sucursal_id": sucursal_id,
-                    "producto_id": ajuste.producto_id,
-                }
-                
-                entry_before = await motor_coll.find_one(query, session=session)
-                stock_anterior = entry_before["cantidad"] if entry_before else 0
-                
+                existente = await motor_coll.find_one(search_query, session=session)
+                # Upsert por _id exacto: $or con upsert=True no es válido en MongoDB.
+                update_query = {"_id": existente["_id"]} if existente else {**base_query, "almacen_id": almacen_id}
                 now = datetime.now(timezone.utc)
-                set_on_insert = {
-                    "tenant_id": tenant_id,
-                    "sucursal_id": sucursal_id,
-                    "producto_id": ajuste.producto_id,
-                    "created_at": now,
-                }
-
+                set_on_insert = {**base_query, "created_at": now}
                 if ajuste.tipo == "ENTRADA":
-                    update = {"$inc": {"cantidad": ajuste.cantidad}, "$set": {"updated_at": now}, "$setOnInsert": set_on_insert}
+                    update = {"$inc": {"cantidad": ajuste.cantidad}, "$set": {"updated_at": now, "almacen_id": almacen_id}, "$setOnInsert": set_on_insert}
                     tipo_mov = TipoMovimiento.ENTRADA_MANUAL
                 elif ajuste.tipo == "SALIDA":
-                    update = [{"$set": {"cantidad": {"$max": [0, {"$subtract": [{"$ifNull": ["$cantidad", 0]}, ajuste.cantidad]}]}, "updated_at": now, "tenant_id": tenant_id, "sucursal_id": sucursal_id, "producto_id": ajuste.producto_id, "created_at": {"$ifNull": ["$created_at", now]}}}]
+                    # Pipeline update para no dejar stock negativo.
+                    update = [{"$set": {
+                        "cantidad": {"$max": [0, {"$subtract": [{"$ifNull": ["$cantidad", 0]}, ajuste.cantidad]}]},
+                        "updated_at": now, "tenant_id": tenant_id, "sucursal_id": sucursal_id, "almacen_id": almacen_id,
+                        "producto_id": ajuste.producto_id, "created_at": {"$ifNull": ["$created_at", now]},
+                    }}]
                     tipo_mov = TipoMovimiento.SALIDA_MANUAL
-                elif ajuste.tipo == "AJUSTE":
-                    update = {"$set": {"cantidad": ajuste.cantidad, "updated_at": now}, "$setOnInsert": set_on_insert}
-                    tipo_mov = TipoMovimiento.AJUSTE_FISICO
                 else:
-                    raise HTTPException(status_code=400, detail=InventarioErrors.TIPO_INVALIDO)
+                    update = {"$set": {"cantidad": ajuste.cantidad, "updated_at": now, "almacen_id": almacen_id}, "$setOnInsert": set_on_insert}
+                    tipo_mov = TipoMovimiento.AJUSTE_FISICO
 
-                updated_doc = await motor_coll.find_one_and_update(query, update, upsert=True, return_document=ReturnDocument.AFTER, session=session)
-                nuevo_stock = updated_doc["cantidad"]
+                try:
+                    despues = await motor_coll.find_one_and_update(
+                        update_query, update, upsert=True, return_document=ReturnDocument.AFTER, session=session
+                    )
+                except DuplicateKeyError as e:
+                    # Otro ajuste creó el registro a la vez: se reintenta con el registro ya existente.
+                    raise ConflictoTransitorio("Alta concurrente de inventario") from e
+                stock_anterior = existente["cantidad"] if existente else 0
+                nuevo_stock = despues["cantidad"]
                 cantidad_cambio = nuevo_stock - stock_anterior
 
                 if cantidad_cambio != 0:
+                    etiqueta = {"AJUSTE": "Ajuste Físico", "ENTRADA": "Entrada Manual", "SALIDA": "Salida Manual"}[ajuste.tipo]
+                    nota = f"[{etiqueta}: {stock_anterior} u. -> {nuevo_stock} u. ({'+' if cantidad_cambio > 0 else ''}{cantidad_cambio} u.)]"
                     log = InventoryLog(
                         tenant_id=tenant_id,
                         sucursal_id=sucursal_id,
+                        almacen_id=almacen_id,
                         producto_id=ajuste.producto_id,
                         descripcion=product.descripcion,
                         tipo_movimiento=tipo_mov,
                         cantidad_movida=cantidad_cambio,
                         stock_resultante=nuevo_stock,
+                        costo_unitario_momento=product.costo_producto,
                         usuario_id=str(current_user.id),
                         usuario_nombre=current_user.username,
-                        notas=ajuste.notas
+                        notas=f"{nota} - {ajuste.notas}" if ajuste.notas else nota,
                     )
                     await log.create(session=session)
 
-                return {"sucursal_id": sucursal_id, "producto_id": ajuste.producto_id, "cantidad": nuevo_stock, "movimiento": cantidad_cambio}
+                    valor = abs(Decimal(str(cantidad_cambio))) * Decimal(str(product.costo_producto or 0))
+                    await ContabilidadIntegracion.registrar_ajuste_inventario(
+                        tenant_id,
+                        fecha=now,
+                        sucursal_id=sucursal_id,
+                        faltante=valor if cantidad_cambio < 0 else Decimal("0"),
+                        sobrante=valor if cantidad_cambio > 0 else Decimal("0"),
+                        descripcion=f"{etiqueta}: {product.descripcion} ({cantidad_cambio:+g} u.)",
+                        referencia_tipo="AJUSTE_INVENTARIO",
+                        referencia_id=str(log.id),
+                        user=current_user,
+                        session=session,
+                    )
 
+                return {
+                    "sucursal_id": sucursal_id, "almacen_id": almacen_id, "producto_id": ajuste.producto_id,
+                    "cantidad": nuevo_stock, "movimiento": cantidad_cambio,
+                }
 
     @staticmethod
     async def importar_inventario(sucursal_id: str, file_bytes: bytes, filename: str, current_user: User) -> Dict[str, Any]:

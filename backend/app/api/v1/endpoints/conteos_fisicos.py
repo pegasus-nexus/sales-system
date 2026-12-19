@@ -1,7 +1,8 @@
-﻿from typing import List, Optional
+from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from app.domain.models.user import User
 from app.infrastructure.auth import get_current_active_user, require_roles
+from app.utils.sucursal_scope import exigir_sucursal
 from app.domain.schemas.conteo_fisico import (
     ConteoFisicoResponse,
     ConteoFisicoListResponse,
@@ -58,7 +59,9 @@ async def get_conteo(
     service: ConteoFisicoService = Depends(get_conteo_service)
 ):
     """Obtiene los detalles completos de un conteo."""
-    return await service.get_conteo(conteo_id, current_user.tenant_id or "")
+    conteo = await service.get_conteo(conteo_id, current_user.tenant_id or "")
+    await exigir_sucursal(current_user, conteo.sucursal_id)
+    return conteo
 
 @router.put("/{conteo_id}", response_model=ConteoFisicoResponse)
 async def guardar_conteo(
@@ -68,16 +71,18 @@ async def guardar_conteo(
     service: ConteoFisicoService = Depends(get_conteo_service)
 ):
     """Guarda el progreso del conteo físico en borrador."""
+    actual = await service.get_conteo(conteo_id, current_user.tenant_id or "")
+    await exigir_sucursal(current_user, actual.sucursal_id)
     return await service.guardar_progreso(conteo_id, req, current_user.tenant_id or "")
 
 @router.post("/{conteo_id}/finalizar", response_model=ConteoFisicoResponse)
 async def finalizar_conteo(
     conteo_id: str,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_roles(["SUPERADMIN", "ADMIN_MATRIZ", "ADMIN_SUCURSAL", "SUPERVISOR"])),
     service: ConteoFisicoService = Depends(get_conteo_service)
 ):
-    """Cierra el conteo y lo marca como finalizado de solo lectura."""
-    return await service.finalizar_conteo(conteo_id, current_user.tenant_id or "")
+    """Cierra el conteo: aplica las diferencias al stock y genera el asiento de mermas/sobrantes."""
+    return await service.finalizar_conteo(conteo_id, current_user.tenant_id or "", current_user)
 
 @router.delete("/{conteo_id}")
 async def eliminar_conteo(

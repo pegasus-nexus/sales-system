@@ -191,3 +191,69 @@ def asiento_recepcion_compra(reception) -> AsientoBorrador:
         tercero_tipo="PROVEEDOR" if es_cxp else None,
     )
     return b
+
+
+# ── Inventario (Fase 3) ─────────────────────────────────────────────────────
+
+def asiento_ajuste_inventario(
+    *, fecha, sucursal_id: str | None, faltante: Decimal, sobrante: Decimal, descripcion: str,
+    referencia_tipo: str, referencia_id: str,
+) -> AsientoBorrador:
+    """Diferencias de inventario valuadas al costo.
+
+    Faltante (salida, merma, conteo menor): gasto por mermas contra inventario.
+    Sobrante (entrada sin compra, conteo mayor): inventario contra la misma cuenta,
+    que queda con el neto de diferencias del periodo. Sin valor → sin líneas → sin asiento.
+    """
+    b = AsientoBorrador(
+        diario=TipoDiario.INVENTARIO,
+        fecha=fecha,
+        descripcion=descripcion,
+        sucursal_id=sucursal_id,
+        referencia_tipo=referencia_tipo,
+        referencia_id=referencia_id,
+        clave_idempotencia=f"{referencia_tipo}:{referencia_id}",
+    )
+    faltante, sobrante = redondear(faltante), redondear(sobrante)
+    if faltante > 0:
+        b.debe(faltante, rol=R.MERMAS_INVENTARIO, descripcion="Faltante de inventario")
+        b.haber(faltante, rol=R.INVENTARIO, descripcion="Baja de mercadería")
+    if sobrante > 0:
+        b.debe(sobrante, rol=R.INVENTARIO, descripcion="Alta de mercadería")
+        b.haber(sobrante, rol=R.MERMAS_INVENTARIO, descripcion="Sobrante de inventario")
+    return b
+
+
+def asiento_traslado_despacho(traslado, valor: Decimal) -> AsientoBorrador:
+    """La mercadería sale de la sucursal de origen y queda en tránsito."""
+    b = AsientoBorrador(
+        diario=TipoDiario.INVENTARIO,
+        fecha=traslado.created_at,
+        descripcion=f"Traslado {_ref(traslado.id)} despachado a sucursal destino",
+        sucursal_id=traslado.sucursal_origen_id,
+        referencia_tipo="TRASLADO",
+        referencia_id=str(traslado.id),
+        clave_idempotencia=f"TRASLADO:{traslado.id}",
+    )
+    valor = redondear(valor)
+    b.debe(valor, rol=R.INVENTARIO_EN_TRANSITO, descripcion="Mercadería en tránsito")
+    b.haber(valor, rol=R.INVENTARIO, descripcion="Salida por traslado")
+    return b
+
+
+def asiento_traslado_recepcion(traslado, recibido: Decimal, faltante: Decimal, fecha) -> AsientoBorrador:
+    """La destino recibe: sale de tránsito; lo no recibido es merma del traslado."""
+    b = AsientoBorrador(
+        diario=TipoDiario.INVENTARIO,
+        fecha=fecha,
+        descripcion=f"Traslado {_ref(traslado.id)} recibido",
+        sucursal_id=traslado.sucursal_destino_id,
+        referencia_tipo="TRASLADO_RECEPCION",
+        referencia_id=str(traslado.id),
+        clave_idempotencia=f"TRASLADO_RECEPCION:{traslado.id}",
+    )
+    recibido, faltante = redondear(recibido), redondear(faltante)
+    b.debe(recibido, rol=R.INVENTARIO, descripcion="Ingreso por traslado")
+    b.debe(faltante, rol=R.MERMAS_INVENTARIO, descripcion="Faltante en traslado")
+    b.haber(recibido + faltante, rol=R.INVENTARIO_EN_TRANSITO, descripcion="Salida de tránsito")
+    return b

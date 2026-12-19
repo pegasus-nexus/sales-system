@@ -99,6 +99,15 @@ app.add_middleware(SlowAPIMiddleware)
 import traceback
 import uuid
 
+from app.utils.errors import ConflictoTransitorio
+
+
+@app.exception_handler(ConflictoTransitorio)
+async def conflicto_transitorio_handler(request: Request, exc: ConflictoTransitorio):
+    # Choque de concurrencia que agotó los reintentos (o un flujo sin reintento): reintentable, no un 500.
+    return JSONResponse(status_code=503, content={"detail": "Operación concurrente en curso. Intenta de nuevo."})
+
+
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
     error_id = f"ERR-{uuid.uuid4().hex[:8].upper()}"
