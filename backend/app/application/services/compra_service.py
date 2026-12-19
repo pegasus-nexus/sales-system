@@ -327,7 +327,8 @@ class CompraService:
                             subtipo=SubtipoMovimiento.EGRESO_COMPRA,
                             tipo="EGRESO",
                             monto=reception.total_real,
-                            descripcion=f"Pago por ingreso de mercadería a proveedor: {reception.proveedor_nombre}"
+                            descripcion=f"Pago por ingreso de mercadería a proveedor: {reception.proveedor_nombre}",
+                            referencia_id=str(reception.id),
                         )
                         await movimiento.insert(session=session)
                     reception.estado_pago = "PAGADO"

@@ -116,3 +116,23 @@ class ContabilidadIntegracion:
         return await _revertir_por_clave(
             traslado.tenant_id, f"TRASLADO:{traslado.id}", "Cancelación de traslado", user, session
         )
+
+    # ── Proveedores (Fase 3b) ──────────────────────────────────────────────
+    @staticmethod
+    async def registrar_pago_proveedor(cxp, pago, user, session) -> AsientoContable | None:
+        # Una deuda anterior a la Fase 1 o de un ingreso histórico nunca se acreditó en
+        # CxP: debitarla la dejaría con saldo deudor. Esa deuda entra al libro con el
+        # asiento de apertura del contador; aquí solo se registra el pago operativo.
+        compra = await repositorio_asientos().por_clave(
+            cxp.tenant_id, f"COMPRA:{cxp.purchase_reception_id}", session=session
+        )
+        if not compra:
+            logger.info("CxP %s sin asiento de compra; pago no contabilizado.", cxp.id)
+            return None
+        return await _publicar(cxp.tenant_id, reglas.asiento_pago_proveedor(cxp, pago), user, session)
+
+    @staticmethod
+    async def revertir_compra(reception, motivo: str, user, session) -> AsientoContable | None:
+        return await _revertir_por_clave(
+            reception.tenant_id, f"COMPRA:{reception.id}", f"Anulación de compra ({motivo})", user, session
+        )

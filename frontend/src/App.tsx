@@ -53,6 +53,7 @@ const PedidosCompraPage = lazy(() => import('./pages/PedidosCompraPage'));
 const IngresoMercaderiaPage = lazy(() => import('./pages/IngresoMercaderiaPage'));
 const IngresoHistoricoPage = lazy(() => import('./pages/IngresoHistoricoPage'));
 const RecepcionesCompraPage = lazy(() => import('./pages/RecepcionesCompraPage'));
+const CuentasPorPagarPage = lazy(() => import('./pages/CuentasPorPagarPage'));
 const ContabilidadPage = lazy(() => import('./pages/ContabilidadPage'));
 const CalculadoraMargenesPage = lazy(() => import('./pages/CalculadoraMargenesPage'));
 const WhatsAppPage = lazy(() => import('./pages/WhatsAppPage'));
@@ -385,6 +386,11 @@ function App() {
                       <Route path="/compras/historial" element={
                         <ProtectedRoute allowedRoles={[...STAFF_NO_CAJERO, 'CAJERO']} requiredFeature="INVENTARIO">
                           <RecepcionesCompraPage />
+                        </ProtectedRoute>
+                      } />
+                      <Route path="/compras/cuentas-por-pagar" element={
+                        <ProtectedRoute allowedRoles={['SUPERADMIN', 'ADMIN_MATRIZ', 'ADMIN', 'ADMIN_SUCURSAL']} requiredFeature="INVENTARIO">
+                          <CuentasPorPagarPage />
                         </ProtectedRoute>
                       } />
 
