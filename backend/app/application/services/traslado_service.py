@@ -12,7 +12,9 @@ from app.domain.models.traslado import EstadoTraslado, TrasladoInventario, Trasl
 from app.domain.models.user import User, UserRole
 from app.domain.schemas.traslado import TrasladoCreate, TrasladoReceive
 from app.infrastructure.db import get_client
+from app.application.services.contabilidad.integracion import ContabilidadIntegracion
 from app.utils.errors import retry_on_write_conflict
+from app.utils.sucursal_scope import es_global
 
 logger = logging.getLogger("TrasladoService")
 
@@ -188,6 +190,11 @@ class TrasladoService:
                         session=session
                     ).update({"$set": {"referencia_id": str(traslado.id)}}, session=session)
 
+                    # Asiento en la misma transacción (modo estricto). La entrega directa a
+                    # cliente (consignación) se contabilizará con su propio flujo.
+                    if destino_tipo == "SUCURSAL":
+                        await ContabilidadIntegracion.registrar_traslado_despacho(traslado, current_user, session)
+
                     return traslado
 
         return await retry_on_write_conflict(_run_transaction)
@@ -330,6 +337,7 @@ class TrasladoService:
                         traslado.notas = (traslado.notas or "") + f" | Recepción: {body.notas}"
 
                     await traslado.save(session=session)
+                    await ContabilidadIntegracion.registrar_traslado_recepcion(traslado, current_user, session)
                     return traslado
 
         return await retry_on_write_conflict(_run_transaction)
@@ -348,6 +356,8 @@ class TrasladoService:
 
                     if traslado.estado != EstadoTraslado.EN_TRANSITO:
                         raise HTTPException(status_code=400, detail="Solo se pueden cancelar traslados EN_TRANSITO.")
+                    if not es_global(current_user) and traslado.sucursal_origen_id != current_user.sucursal_id:
+                        raise HTTPException(status_code=403, detail="Solo la sucursal de origen puede cancelar el traslado.")
 
                     # Devolver stock a origen — al almacén exacto de cada ítem (snapshot)
                     for t_item in traslado.items:
@@ -442,6 +452,7 @@ class TrasladoService:
                     traslado.cancelado_por_id = str(current_user.id)
                     traslado.cancelado_por_nombre = current_user.full_name or current_user.username
                     await traslado.save(session=session)
+                    await ContabilidadIntegracion.revertir_traslado(traslado, current_user, session)
                     return traslado
 
         return await retry_on_write_conflict(_run_transaction)

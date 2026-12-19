@@ -12,6 +12,7 @@ from app.application.services.contabilidad import reglas
 from app.application.services.contabilidad.borrador import (
     AsientoBorrador,
     ContabilidadError,
+    redondear,
 )
 from app.application.services.contabilidad.fabrica import (
     posting_service,
@@ -76,3 +77,42 @@ class ContabilidadIntegracion:
     @staticmethod
     async def registrar_recepcion_compra(reception, user, session) -> AsientoContable | None:
         return await _publicar(reception.tenant_id, reglas.asiento_recepcion_compra(reception), user, session)
+
+    # ── Inventario (Fase 3) ────────────────────────────────────────────────
+    @staticmethod
+    async def registrar_ajuste_inventario(
+        tenant_id: str, *, fecha, sucursal_id: str | None, faltante, sobrante, descripcion: str,
+        referencia_tipo: str, referencia_id: str, user, session,
+    ) -> AsientoContable | None:
+        borrador = reglas.asiento_ajuste_inventario(
+            fecha=fecha, sucursal_id=sucursal_id, faltante=faltante, sobrante=sobrante,
+            descripcion=descripcion, referencia_tipo=referencia_tipo, referencia_id=referencia_id,
+        )
+        return await _publicar(tenant_id, borrador, user, session)
+
+    @staticmethod
+    async def registrar_traslado_despacho(traslado, user, session) -> AsientoContable | None:
+        return await _publicar(
+            traslado.tenant_id, reglas.asiento_traslado_despacho(traslado, traslado.valor_total_enviado), user, session
+        )
+
+    @staticmethod
+    async def registrar_traslado_recepcion(traslado, user, session) -> AsientoContable | None:
+        # Un traslado despachado antes de la Fase 3 no tiene asiento de salida:
+        # acreditar tránsito sin haberlo debitado lo dejaría negativo.
+        despacho = await repositorio_asientos().por_clave(traslado.tenant_id, f"TRASLADO:{traslado.id}", session=session)
+        if not despacho:
+            logger.info("Traslado %s sin asiento de despacho; recepción no contabilizada.", traslado.id)
+            return None
+        # Mismo redondeo que el despacho: el tránsito debe quedar exactamente en cero.
+        enviado = redondear(traslado.valor_total_enviado)
+        recibido = redondear(traslado.valor_total_recibido)
+        faltante = enviado - recibido
+        borrador = reglas.asiento_traslado_recepcion(traslado, recibido, faltante, traslado.completado_at)
+        return await _publicar(traslado.tenant_id, borrador, user, session)
+
+    @staticmethod
+    async def revertir_traslado(traslado, user, session) -> AsientoContable | None:
+        return await _revertir_por_clave(
+            traslado.tenant_id, f"TRASLADO:{traslado.id}", "Cancelación de traslado", user, session
+        )

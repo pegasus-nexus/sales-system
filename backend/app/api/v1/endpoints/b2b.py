@@ -22,6 +22,9 @@ async def registrar_merma(
     Cruza el inventario para reponer mercadería fresca.
     """
     tenant_id = current_user.tenant_id or "default"
+    from app.utils.sucursal_scope import exigir_sucursal
+
+    await exigir_sucursal(current_user, sucursal_id)
     return await B2BService.registrar_merma(
         tenant_id=tenant_id,
         sucursal_id=sucursal_id,

@@ -156,145 +156,10 @@ async def ajustar_inventario(
     almacen_id: str = "default",
     current_user: User = Depends(get_current_active_user)
 ):
-    """
-    Manually adjust inventory (add/remove/set stock).
-    ADMIN_MATRIZ for CENTRAL, ADMIN_SUCURSAL for their branch.
-    """
-    if current_user.role not in [UserRole.ADMIN_MATRIZ, UserRole.ADMIN_SUCURSAL, UserRole.SUPERVISOR, UserRole.VENDEDOR, UserRole.SUPERADMIN]:
-        raise HTTPException(status_code=403, detail="Not authorized")
+    """Ajuste manual de stock (entrada, salida o fijar). Kárdex y asiento contable en una transacción."""
+    from app.application.services.inventario_service import InventarioService
 
-    if ajuste.cantidad < 0:
-        raise HTTPException(status_code=400, detail="La cantidad del ajuste debe ser un valor absoluto (positivo o cero).")
-
-    tenant_id = current_user.tenant_id or "default"
-
-    # Verify product belongs to tenant
-    product = await Product.get(ajuste.producto_id)
-    if not product or (current_user.role != UserRole.SUPERADMIN and product.tenant_id != tenant_id):
-        raise HTTPException(status_code=404, detail="Product not found")
-
-    # Implementación Atómica con pymongo para evitar DuplicateKeyError y Condiciones de Carrera
-    from pymongo import ReturnDocument
-    from datetime import datetime, timezone
-    import pymongo
-
-    motor_coll = Inventario.get_pymongo_collection()
-    
-    # Búsqueda tolerante a documentos antiguos sin almacen_id (Auto-sanación)
-    base_query = {
-        "tenant_id": tenant_id,
-        "sucursal_id": sucursal_id,
-        "producto_id": ajuste.producto_id,
-    }
-    
-    # Check if a document exists (with or without almacen_id for default)
-    search_query = dict(base_query)
-    if almacen_id == "default":
-        search_query["$or"] = [{"almacen_id": "default"}, {"almacen_id": {"$exists": False}}, {"almacen_id": None}]
-    else:
-        search_query["almacen_id"] = almacen_id
-        
-    existing_doc = await motor_coll.find_one(search_query)
-    
-    if existing_doc:
-        # Use exact _id to avoid $or with upsert=True error in MongoDB
-        update_query = {"_id": existing_doc["_id"]}
-    else:
-        # Use exact fields for clean upsert insertion
-        update_query = dict(base_query)
-        update_query["almacen_id"] = almacen_id
-
-    from app.domain.models.inventario import TipoMovimiento, InventoryLog
-
-    now = datetime.now(timezone.utc)
-    set_on_insert = {
-        "tenant_id": tenant_id,
-        "sucursal_id": sucursal_id,
-        "producto_id": ajuste.producto_id,
-        "created_at": now,
-    }
-
-    if ajuste.tipo == "ENTRADA":
-        update = {
-            "$inc": {"cantidad": ajuste.cantidad},
-            "$set": {"updated_at": now, "almacen_id": almacen_id}, # Forzamos sanar el almacen_id
-            "$setOnInsert": set_on_insert
-        }
-        tipo_mov = TipoMovimiento.ENTRADA_MANUAL
-    elif ajuste.tipo == "SALIDA":
-        # Para evitar saldos negativos en salidas atómicas, usamos pipeline update (MongoDB 4.2+)
-        update = [
-            {
-                "$set": {
-                    "cantidad": {"$max": [0, {"$subtract": [{"$ifNull": ["$cantidad", 0]}, ajuste.cantidad]}]},
-                    "updated_at": now,
-                    "tenant_id": tenant_id,
-                    "sucursal_id": sucursal_id,
-                    "almacen_id": almacen_id, # Forzamos sanar el almacen_id
-                    "producto_id": ajuste.producto_id,
-                    "created_at": {"$ifNull": ["$created_at", now]}
-                }
-            }
-        ]
-        tipo_mov = TipoMovimiento.SALIDA_MANUAL
-    elif ajuste.tipo == "AJUSTE":
-        update = {
-            "$set": {"cantidad": ajuste.cantidad, "updated_at": now, "almacen_id": almacen_id},
-            "$setOnInsert": set_on_insert
-        }
-        tipo_mov = TipoMovimiento.AJUSTE_FISICO
-    else:
-        raise HTTPException(status_code=400, detail="Tipo de ajuste inválido")
-
-    # Ejecutar operación atómica
-    # ReturnDocument.BEFORE nos asegura saber exactamente el stock que había
-    # en el microsegundo exacto en el que MongoDB aplicó nuestro bloqueo de fila.
-    doc_before = await motor_coll.find_one_and_update(
-        update_query,
-        update,
-        upsert=True,
-        return_document=ReturnDocument.BEFORE
-    )
-    
-    stock_anterior = doc_before["cantidad"] if doc_before else 0.0
-
-    if ajuste.tipo == "ENTRADA":
-        nuevo_stock = stock_anterior + ajuste.cantidad
-    elif ajuste.tipo == "SALIDA":
-        nuevo_stock = max(0.0, stock_anterior - ajuste.cantidad)
-    elif ajuste.tipo == "AJUSTE":
-        nuevo_stock = ajuste.cantidad
-
-    cantidad_cambio = nuevo_stock - stock_anterior
-
-    # Guardar en Kárdex (Log Inmutable)
-    if cantidad_cambio != 0:
-        mismatch_note = ""
-        if ajuste.tipo == "AJUSTE":
-            mismatch_note = f"[Ajuste Físico: Sistema tenía {stock_anterior} u., físico {nuevo_stock} u. Discrepancia: {'+' if cantidad_cambio > 0 else ''}{cantidad_cambio} u.]"
-        elif ajuste.tipo == "ENTRADA":
-            mismatch_note = f"[Entrada Manual: {stock_anterior} u. -> {nuevo_stock} u. (+{ajuste.cantidad} u.)]"
-        elif ajuste.tipo == "SALIDA":
-            mismatch_note = f"[Salida Manual: {stock_anterior} u. -> {nuevo_stock} u. (-{ajuste.cantidad} u.)]"
-            
-        final_notes = f"{mismatch_note} - {ajuste.notas}" if ajuste.notas else mismatch_note
-
-        log = InventoryLog(
-            tenant_id=tenant_id,
-            sucursal_id=sucursal_id,
-            almacen_id=almacen_id,
-            producto_id=ajuste.producto_id,
-            descripcion=product.descripcion,
-            tipo_movimiento=tipo_mov,
-            cantidad_movida=cantidad_cambio,
-            stock_resultante=nuevo_stock,
-            usuario_id=str(current_user.id),
-            usuario_nombre=current_user.username,
-            notas=final_notes
-        )
-        await log.create()
-
-    return {"sucursal_id": sucursal_id, "almacen_id": almacen_id, "producto_id": ajuste.producto_id, "cantidad": nuevo_stock, "movimiento": cantidad_cambio}
+    return await InventarioService.ajustar_inventario(ajuste, sucursal_id, current_user, almacen_id)
 
 
 from app.dependencies import get_uow
@@ -312,6 +177,9 @@ async def ajustar_inventario_masivo(
 
     tenant_id = current_user.tenant_id or "default"
     sucursal_id = req.sucursal_id
+    from app.utils.sucursal_scope import exigir_sucursal
+
+    await exigir_sucursal(current_user, sucursal_id)
 
     from app.domain.models.inventario import TipoMovimiento, InventoryLog
     from pymongo import UpdateOne
@@ -433,6 +301,7 @@ async def ajustar_inventario_masivo(
                     tipo_movimiento=tipo_mov,
                     cantidad_movida=cantidad_cambio,
                     stock_resultante=nuevo_stock,
+                    costo_unitario_momento=product.costo_producto,
                     usuario_id=str(current_user.id),
                     usuario_nombre=current_user.username,
                     notas=final_notes
@@ -452,6 +321,33 @@ async def ajustar_inventario_masivo(
         # 5. Insertar todo el Kárdex de una vez (1 consulta)
         if logs_a_insertar:
             await InventoryLog.insert_many(logs_a_insertar, session=uow.session)
+
+        # Asiento contable del lote (modo estricto: si falla, se revierte todo el ajuste).
+        from decimal import Decimal
+
+        from app.application.services.contabilidad.integracion import ContabilidadIntegracion
+
+        faltante = sobrante = Decimal("0")
+        for log in logs_a_insertar:
+            valor = abs(Decimal(str(log.cantidad_movida))) * Decimal(str(product_map[log.producto_id].costo_producto or 0))
+            if log.cantidad_movida < 0:
+                faltante += valor
+            else:
+                sobrante += valor
+        if logs_a_insertar:
+            await ContabilidadIntegracion.registrar_ajuste_inventario(
+                tenant_id,
+                fecha=now,
+                sucursal_id=sucursal_id,
+                faltante=faltante,
+                sobrante=sobrante,
+                descripcion=f"Ajuste masivo de inventario ({len(logs_a_insertar)} productos)"
+                + (f": {req.notas_generales}" if req.notas_generales else ""),
+                referencia_tipo="AJUSTE_INVENTARIO_MASIVO",
+                referencia_id=str(bson.ObjectId()),
+                user=current_user,
+                session=uow.session,
+            )
             
         # Automáticamente se hace el commit() al salir del bloque 'async with uow'
         # Si falla, hace rollback() de todo.
