@@ -25,24 +25,49 @@ from app.domain.repositories.contabilidad_repository import (
 from app.utils.errors import ConflictoTransitorio
 
 
+def _filtro_mayor(
+    tenant_id: str, cuenta_ids: list[str] | None, desde: datetime | None, hasta: datetime | None,
+    sucursal_id: str | None,
+) -> dict:
+    filtro: dict = {"tenant_id": tenant_id}
+    if cuenta_ids is not None:
+        # Igualdad para una sola cuenta: el índice (tenant, cuenta, fecha, _id) entrega el orden sin SORT.
+        filtro["cuenta_id"] = cuenta_ids[0] if len(cuenta_ids) == 1 else {"$in": cuenta_ids}
+    rango: dict = {}
+    if desde:
+        rango["$gte"] = desde
+    if hasta:
+        rango["$lte"] = hasta
+    if rango:
+        filtro["fecha"] = rango
+    if sucursal_id:
+        filtro["sucursal_id"] = sucursal_id
+    return filtro
+
+
 def _a_decimal(v) -> Decimal:
     if isinstance(v, Decimal128):
         return v.to_decimal()
     return Decimal(str(v or 0))
 
 
-def _clave_orden_codigo(cuenta: CuentaContable) -> list[int | str]:
-    """Orden natural de códigos: 1.2 antes que 1.10."""
-    return [int(p) if p.isdigit() else p for p in cuenta.codigo.split(".")]
+def _clave_orden_codigo(cuenta: CuentaContable) -> list[tuple[int, int | str]]:
+    """Orden natural de códigos: 1.2 antes que 1.10.
+
+    Cada parte va como (0, número) o (1, texto): nunca se comparan int con str,
+    aunque exista un código legado con letras.
+    """
+    return [(0, int(p)) if p.isascii() and p.isdigit() else (1, p) for p in cuenta.codigo.split(".")]
 
 
 class MongoCuentaContableRepository(CuentaContableRepository):
-    async def listar(self, tenant_id: str, session=None) -> list[CuentaContable]:
-        cuentas = await CuentaContable.find(
-            CuentaContable.tenant_id == tenant_id,
-            CuentaContable.is_active == True,
-            session=session,
-        ).to_list()
+    async def listar(
+        self, tenant_id: str, session=None, incluir_inactivas: bool = False
+    ) -> list[CuentaContable]:
+        filtro: dict = {"tenant_id": tenant_id}
+        if not incluir_inactivas:
+            filtro["is_active"] = True
+        cuentas = await CuentaContable.find(filtro, session=session).to_list()
         return sorted(cuentas, key=_clave_orden_codigo)
 
     async def por_codigos(self, tenant_id: str, codigos: list[str], session=None) -> dict[str, CuentaContable]:
@@ -211,13 +236,10 @@ class MongoAsientoContableRepository(AsientoContableRepository):
         return items, total
 
     async def saldos_por_cuenta(
-        self, tenant_id: str, hasta: datetime | None = None, sucursal_id: str | None = None
+        self, tenant_id: str, hasta: datetime | None = None, sucursal_id: str | None = None,
+        desde: datetime | None = None, cuenta_ids: list[str] | None = None,
     ) -> dict[str, tuple]:
-        match: dict = {"tenant_id": tenant_id}
-        if hasta:
-            match["fecha"] = {"$lte": hasta}
-        if sucursal_id:
-            match["sucursal_id"] = sucursal_id
+        match = _filtro_mayor(tenant_id, cuenta_ids, desde, hasta, sucursal_id)
         pipeline = [
             {"$match": match},
             {"$group": {"_id": "$cuenta_id", "debe": {"$sum": "$debe"}, "haber": {"$sum": "$haber"}}},
@@ -227,6 +249,38 @@ class MongoAsientoContableRepository(AsientoContableRepository):
             f["_id"]: (_a_decimal(f["debe"]), _a_decimal(f["haber"]))
             for f in filas
         }
+
+    async def movimientos_mayor(
+        self, tenant_id: str, cuenta_ids: list[str], desde: datetime | None, hasta: datetime | None,
+        sucursal_id: str | None, skip: int, limit: int,
+    ) -> tuple[list[MayorMovimiento], int]:
+        filtro = _filtro_mayor(tenant_id, cuenta_ids, desde, hasta, sucursal_id)
+        total = await MayorMovimiento.find(filtro).count()
+        items = (
+            await MayorMovimiento.find(filtro)
+            .sort([("fecha", 1), ("_id", 1)])
+            .skip(skip)
+            .limit(limit)
+            .to_list()
+        )
+        return items, total
+
+    async def suma_primeros_movimientos(
+        self, tenant_id: str, cuenta_ids: list[str], desde: datetime | None, hasta: datetime | None,
+        sucursal_id: str | None, n: int,
+    ) -> tuple:
+        if n <= 0:
+            return Decimal("0"), Decimal("0")
+        pipeline = [
+            {"$match": _filtro_mayor(tenant_id, cuenta_ids, desde, hasta, sucursal_id)},
+            {"$sort": {"fecha": 1, "_id": 1}},
+            {"$limit": n},
+            {"$group": {"_id": None, "debe": {"$sum": "$debe"}, "haber": {"$sum": "$haber"}}},
+        ]
+        filas = await MayorMovimiento.get_pymongo_collection().aggregate(pipeline).to_list(length=1)
+        if not filas:
+            return Decimal("0"), Decimal("0")
+        return _a_decimal(filas[0]["debe"]), _a_decimal(filas[0]["haber"])
 
     async def cadena(
         self, tenant_id: str, diario: TipoDiario, gestion: int, session=None
