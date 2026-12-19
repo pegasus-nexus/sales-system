@@ -199,7 +199,7 @@ class MayorMovimiento(Document):
     class Settings:
         name = "mayor_movimientos"
         indexes = [
-            [("tenant_id", 1), ("cuenta_id", 1), ("fecha", 1)],
+            [("tenant_id", 1), ("cuenta_id", 1), ("fecha", 1), ("_id", 1)],
             [("tenant_id", 1), ("fecha", 1)],
             [("tenant_id", 1), ("sucursal_id", 1), ("fecha", 1)],
             [("tenant_id", 1), ("tercero_id", 1), ("fecha", 1)],
