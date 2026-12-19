@@ -23,6 +23,7 @@ from app.domain.models.caja import CajaSesion, CajaMovimiento, CajaGastoCategori
 from app.application.services.caja_totales import calcular_totales, money
 from app.domain.models.sale import Sale
 from app.domain.models.user import User, UserRole
+from app.application.services.caja_service import CajaService
 from app.infrastructure.auth import get_current_active_user
 
 router = APIRouter()
@@ -153,7 +154,7 @@ async def get_sesiones(
 @router.post("/sesion/abrir")
 async def abrir_caja(request: Request, body: AbrirCajaIn, current_user: User = Depends(get_current_active_user)):
     """Opens a cash session with ACID transactional integrity."""
-    from app.application.services.caja_service import CajaService
+
     ip = request.client.host if request.client else "Unknown IP"
     ua = request.headers.get("user-agent", "Unknown Device")
     return await CajaService.abrir_caja(body, current_user, ip, ua)
@@ -186,7 +187,7 @@ async def get_sesion_activa(current_user: User = Depends(get_current_active_user
 @router.post("/sesion/{sesion_id}/cerrar")
 async def cerrar_caja(sesion_id: str, body: CerrarCajaIn, current_user: User = Depends(get_current_active_user)):
     """Closes an active cash session."""
-    from app.application.services.caja_service import CajaService
+
     return await CajaService.cerrar_caja(sesion_id, body, current_user)
 
 
@@ -241,20 +242,10 @@ async def registrar_gasto(body: GastoIn, current_user: User = Depends(get_curren
     if not sesion:
         raise HTTPException(status_code=400, detail=CajaErrors.SIN_SESION_ACTIVA)
 
-    mov = CajaMovimiento(
-        tenant_id   = tenant_id,
-        sucursal_id = sucursal_id,
-        sesion_id   = str(sesion.id),
-        cajero_id   = str(current_user.id),
-        cajero_name = current_user.full_name or current_user.username,
-        subtipo     = SubtipoMovimiento.GASTO,
-        tipo        = "EGRESO",
-        monto       = float(body.monto),
-        descripcion = body.descripcion,
-        categoria_id= body.categoria_id,
+    return await CajaService.registrar_movimiento_manual(
+        sesion, current_user, "EGRESO", SubtipoMovimiento.GASTO, body.monto,
+        body.descripcion, metodo="EFECTIVO", categoria_id=body.categoria_id,
     )
-    await mov.create()
-    return mov
 
 
 # ─── Ingresos Manuales ────────────────────────────────────────────────────────
@@ -275,19 +266,9 @@ async def registrar_ingreso(body: IngresoIn, current_user: User = Depends(get_cu
     elif metodo_upper == "TARJETA":
         subtipo = SubtipoMovimiento.INGRESO_TARJETA
 
-    mov = CajaMovimiento(
-        tenant_id   = tenant_id,
-        sucursal_id = sucursal_id,
-        sesion_id   = str(sesion.id),
-        cajero_id   = str(current_user.id),
-        cajero_name = current_user.full_name or current_user.username,
-        subtipo     = subtipo,
-        tipo        = "INGRESO",
-        monto       = float(body.monto),
-        descripcion = body.descripcion,
+    return await CajaService.registrar_movimiento_manual(
+        sesion, current_user, "INGRESO", subtipo, body.monto, body.descripcion, metodo=metodo_upper,
     )
-    await mov.create()
-    return mov
 
 
 # ─── Movimientos ──────────────────────────────────────────────────────────────

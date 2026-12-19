@@ -3,13 +3,14 @@ from typing import List, Optional
 from fastapi import HTTPException
 from datetime import datetime, timezone
 
+from app.utils.errors import reintentar_transitorio
 from app.domain.models.credito import (
     CuentaCredito, Deuda, TransaccionCredito, PagoCreditoItemInfo,
     EstadoCuenta, EstadoDeuda
 )
 from app.domain.models.sale import Sale, EstadoPago, PagoItem
 from app.domain.models.caja import CajaSesion, CajaMovimiento, EstadoSesion, SubtipoMovimiento
-from app.domain.models.user import User
+from app.domain.models.user import User, UserRole
 from app.domain.models.base import DecimalMoney
 from app.schemas.credito import AbonoRequestIn
 
@@ -77,290 +78,278 @@ class CreditoService:
         return deuda
 
     @staticmethod
-    async def registrar_abono(cuenta_id: str, request: AbonoRequestIn, user: User):
-        """
-        Registers a payment across the account, auto-applying to oldest debts if no deuda_id specified.
-        Handles mixed payments (QR/EFECTIVO) and creates CajaMovimiento.
-        """
-        cuenta = await CuentaCredito.get(cuenta_id)
-        if not cuenta or cuenta.tenant_id != (user.tenant_id or "default"):
-            raise HTTPException(status_code=404, detail="Cuenta de crédito no encontrada.")
-            
-        # 1. Check Cash Box Session (Caja)
-        caja = await CajaSesion.find_one(
-            CajaSesion.tenant_id == cuenta.tenant_id,
-            CajaSesion.cajero_id == str(user.id),
-            CajaSesion.estado == EstadoSesion.ABIERTA
-        )
-        if not caja:
-             raise HTTPException(
-                 status_code=400, 
-                 detail="No tienes una sesión de caja abierta. Debes abrir caja para recibir pagos."
-             )
+    def _subtipo_ingreso(metodo: str) -> SubtipoMovimiento:
+        if metodo == "EFECTIVO":
+            return SubtipoMovimiento.INGRESO_EFECTIVO
+        if metodo == "TARJETA":
+            return SubtipoMovimiento.INGRESO_TARJETA
+        return SubtipoMovimiento.INGRESO_QR  # QR y TRANSFERENCIA
 
-        # 2. Total Abono Amount
-        monto_total_abono = sum(Decimal(str(p.monto)) for p in request.pagos)
-        if monto_total_abono <= Decimal("0"):
-            raise HTTPException(status_code=400, detail="El monto del abono debe ser mayor a 0.")
-            
-        if monto_total_abono > Decimal(str(cuenta.saldo_total)) + Decimal("0.01"):
-            raise HTTPException(status_code=400, detail="El monto de abono no puede exceder la deuda total de la cuenta.")
-            
-        # 3. Find Debts to apply
-        from app.domain.models.user import UserRole
-        is_global_admin = user.role in [UserRole.SUPERADMIN, UserRole.ADMIN_MATRIZ]
-        
-        if request.deuda_id:
-            deuda_especifica = await Deuda.get(request.deuda_id)
-            if not deuda_especifica or str(deuda_especifica.cuenta_id) != cuenta_id:
-                raise HTTPException(status_code=404, detail="Deuda específica no encontrada en esta cuenta.")
-            
-            # Security: If not admin, cannot pay debts from other branches
-            if not is_global_admin and user.sucursal_id and deuda_especifica.sucursal_id != user.sucursal_id:
-                 raise HTTPException(status_code=403, detail="No tienes permiso para registrar pagos de deudas de otra sucursal.")
-                 
-            if deuda_especifica.estado == EstadoDeuda.PAGADA:
-                raise HTTPException(status_code=400, detail="Esta deuda ya está pagada.")
-            if monto_total_abono > Decimal(str(deuda_especifica.saldo_pendiente)) + Decimal("0.01"):
-                 raise HTTPException(status_code=400, detail="El abono excede el monto pendiente de esta deuda específica.")
-                 
-            deudas_a_cobrar = [deuda_especifica]
-        else:
-            # Pagar las más antiguas primero (FIFO)
-            filters = [
-                Deuda.cuenta_id == cuenta_id,
-                Deuda.estado != EstadoDeuda.PAGADA,
-                Deuda.estado != EstadoDeuda.ANULADA
-            ]
-            
-            # Restricción por sucursal
-            if not is_global_admin and user.sucursal_id:
-                filters.append(Deuda.sucursal_id == user.sucursal_id)
-                
-            deudas_a_cobrar = await Deuda.find(*filters).sort(Deuda.fecha_emision).to_list()
-            
-        if not deudas_a_cobrar:
-            raise HTTPException(status_code=400, detail="No hay deudas pendientes en esta cuenta (filtrado por sucursal)." if not is_global_admin else "No hay deudas pendientes en esta cuenta.")
-
-        saldo_restante_abono = monto_total_abono
-        deudas_afectadas_ids = []
-        
-        # 4. Apply to Debts (FIFO)
-        for deuda in deudas_a_cobrar:
-            if saldo_restante_abono <= Decimal("0"):
-                break
-                
-            deuda_saldo = Decimal(str(deuda.saldo_pendiente))
-            monto_aplicado = min(saldo_restante_abono, deuda_saldo)
-            
-            deuda_saldo_nuevo = deuda_saldo - monto_aplicado
-            deuda.saldo_pendiente = DecimalMoney(str(deuda_saldo_nuevo))
-            
-            if deuda_saldo_nuevo <= Decimal("0.01"):
-                deuda.estado = EstadoDeuda.PAGADA
-            else:
-                deuda.estado = EstadoDeuda.PARCIAL
-                
-            deuda.updated_at = datetime.now(timezone.utc)
-            await deuda.save()
-            
-            # Removed backward-compatible logic of appending EFECTIVO payments back to the Sale.
-            # Sales with CREDITO will remain purely as CREDITO, preventing double entry accounting issues.
-            
-            # Optionally just mark Sale state to update payment trackers if totally paid.
-            sale = await Sale.get(deuda.sale_id)
-            if sale:
-                if deuda.estado == EstadoDeuda.PAGADA:
-                    if sale.estado_pago != EstadoPago.PAGADO:
-                        sale.estado_pago = EstadoPago.PAGADO
-                        await sale.save()
-                elif deuda.estado == EstadoDeuda.PARCIAL:
-                    if sale.estado_pago != EstadoPago.PARCIAL:
-                        sale.estado_pago = EstadoPago.PARCIAL
-                        await sale.save()
-            
-            deudas_afectadas_ids.append(str(deuda.id))
-            saldo_restante_abono -= monto_aplicado
-            
-        # 5. Update CuentaCredito Total
-        cuenta.saldo_total = DecimalMoney(str(Decimal(str(cuenta.saldo_total)) - monto_total_abono))
-        if Decimal(str(cuenta.saldo_total)) <= Decimal("0.01"):
-            cuenta.estado_cuenta = EstadoCuenta.AL_DIA
-        # else remains MOROSO or AL_DIA based on other factors
-        cuenta.updated_at = datetime.now(timezone.utc)
-        await cuenta.save()
-        
-        # 6. Create Transaction
-        pago_infos = []
-        for p in request.pagos:
-            pinfo = PagoCreditoItemInfo(
-                metodo=p.metodo,
-                monto=DecimalMoney(str(p.monto)),
-                banco=p.banco,
-                referencia=p.referencia
-            )
-            pago_infos.append(pinfo)
-            
-            # 7. Create CajaMovimiento for each real payment
-            subtipo = SubtipoMovimiento.INGRESO_EFECTIVO if p.metodo == "EFECTIVO" else SubtipoMovimiento.INGRESO_QR
-            if p.metodo == "TARJETA": subtipo = SubtipoMovimiento.INGRESO_TARJETA
-            if p.metodo == "TRANSFERENCIA": subtipo = SubtipoMovimiento.INGRESO_QR
-            
-            await CajaMovimiento(
-                tenant_id=cuenta.tenant_id,
-                sucursal_id=str(caja.sucursal_id), # same as cashbox session
-                sesion_id=str(caja.id),
-                cajero_id=str(user.id),
-                cajero_name=user.full_name or user.username,
-                subtipo=subtipo,
-                tipo="INGRESO",
-                monto=DecimalMoney(str(p.monto)),
-                descripcion=f"Abono a Crédito Cuenta #{str(cuenta.id)[-6:].upper()}" + (f" - Ref {p.referencia}" if p.referencia else "")
-            ).insert()
-
-        transaccion = TransaccionCredito(
-            tenant_id=cuenta.tenant_id,
-            sucursal_id=str(caja.sucursal_id),
-            cuenta_id=str(cuenta.id),
-            cliente_id=cuenta.cliente_id,
-            tipo="ABONO",
-            monto=DecimalMoney(str(monto_total_abono)),
-            pagos=pago_infos,
-            deudas_afectadas=deudas_afectadas_ids,
-            cajero_id=str(user.id),
-            cajero_nombre=user.full_name or user.username,
-            sesion_caja_id=str(caja.id),
-            notas=request.notas
-        )
-        await transaccion.insert()
-        
-        return cuenta
-        
     @staticmethod
-    async def anular_abono(transaccion_id: str, user: User, motivo: str = "Error en digitación") -> CuentaCredito:
+    async def registrar_abono(cuenta_id: str, request: AbonoRequestIn, user: User):
+        return await reintentar_transitorio(
+            lambda: CreditoService._registrar_abono_una_vez(cuenta_id, request, user), "registrar_abono"
+        )
+
+    @staticmethod
+    async def _registrar_abono_una_vez(cuenta_id: str, request: AbonoRequestIn, user: User):
         """
-        Reverte un abono hecho a una Deuda.
-        1. Localizar la transacción.
-        2. Reverit la baja de cuentas en la Deuda.
-        3. Restaurar saldo prestado en Cliente.
-        4. Crear Movimiento EGRESO restando en Caja para justificar que se sacó lo cobrado de mentira.
-        5. Marcar transacción anulada.
+        Registra un abono aplicándolo FIFO a las deudas (o a una deuda específica).
+        Deudas, cuenta, movimientos de caja, transacción y asiento contable se
+        escriben en UNA transacción: o se registra todo, o nada.
         """
-        transaccion = await TransaccionCredito.get(transaccion_id)
-        if not transaccion or transaccion.tenant_id != (user.tenant_id or "default"):
-            raise HTTPException(status_code=404, detail="Transacción no encontrada.")
-            
-        if transaccion.tipo != "ABONO":
-            raise HTTPException(status_code=400, detail="Solo se pueden anular transacciones de tipo ABONO.")
-            
-        if transaccion.anulada:
-            raise HTTPException(status_code=400, detail="Esta transacción ya fue anulada previamente.")
-            
-        # 1. Revisar Caja Abierta
+        from app.domain.models.user import UserRole
+        from app.application.services.contabilidad.integracion import ContabilidadIntegracion
+        from app.infrastructure.db import get_client
+
+        tenant_id = user.tenant_id or "default"
+
+        # 1. Caja abierta (precondición, fuera de la transacción)
         caja = await CajaSesion.find_one(
-            CajaSesion.tenant_id == transaccion.tenant_id,
+            CajaSesion.tenant_id == tenant_id,
             CajaSesion.cajero_id == str(user.id),
             CajaSesion.estado == EstadoSesion.ABIERTA
         )
         if not caja:
             raise HTTPException(
-                status_code=400, 
+                status_code=400,
+                detail="No tienes una sesión de caja abierta. Debes abrir caja para recibir pagos."
+            )
+
+        # 2. Monto total del abono
+        monto_total_abono = sum((Decimal(str(p.monto)) for p in request.pagos), Decimal("0"))
+        if monto_total_abono <= Decimal("0") or any(Decimal(str(p.monto)) <= 0 for p in request.pagos):
+            raise HTTPException(status_code=400, detail="El monto del abono debe ser mayor a 0.")
+
+        is_global_admin = user.role in [UserRole.SUPERADMIN, UserRole.ADMIN_MATRIZ]
+        client = get_client()
+        async with await client.start_session() as session:
+            async with session.start_transaction():
+                # Lecturas dentro de la transacción: evita actualizaciones perdidas.
+                cuenta = await CuentaCredito.get(cuenta_id, session=session)
+                if not cuenta or cuenta.tenant_id != tenant_id:
+                    raise HTTPException(status_code=404, detail="Cuenta de crédito no encontrada.")
+                if monto_total_abono > Decimal(str(cuenta.saldo_total)) + Decimal("0.01"):
+                    raise HTTPException(status_code=400, detail="El monto de abono no puede exceder la deuda total de la cuenta.")
+
+                # 3. Deudas a cobrar
+                if request.deuda_id:
+                    deuda_especifica = await Deuda.get(request.deuda_id, session=session)
+                    if not deuda_especifica or str(deuda_especifica.cuenta_id) != cuenta_id:
+                        raise HTTPException(status_code=404, detail="Deuda específica no encontrada en esta cuenta.")
+                    if not is_global_admin and user.sucursal_id and deuda_especifica.sucursal_id != user.sucursal_id:
+                        raise HTTPException(status_code=403, detail="No tienes permiso para registrar pagos de deudas de otra sucursal.")
+                    if deuda_especifica.estado == EstadoDeuda.PAGADA:
+                        raise HTTPException(status_code=400, detail="Esta deuda ya está pagada.")
+                    if monto_total_abono > Decimal(str(deuda_especifica.saldo_pendiente)) + Decimal("0.01"):
+                        raise HTTPException(status_code=400, detail="El abono excede el monto pendiente de esta deuda específica.")
+                    deudas_a_cobrar = [deuda_especifica]
+                else:
+                    filters = [
+                        Deuda.cuenta_id == cuenta_id,
+                        Deuda.estado != EstadoDeuda.PAGADA,
+                        Deuda.estado != EstadoDeuda.ANULADA,
+                    ]
+                    if not is_global_admin and user.sucursal_id:
+                        filters.append(Deuda.sucursal_id == user.sucursal_id)
+                    deudas_a_cobrar = await Deuda.find(*filters, session=session).sort(Deuda.fecha_emision).to_list()
+
+                if not deudas_a_cobrar:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="No hay deudas pendientes en esta cuenta." if is_global_admin
+                        else "No hay deudas pendientes en esta cuenta (filtrado por sucursal).",
+                    )
+
+                # 4. Aplicar FIFO
+                saldo_restante_abono = monto_total_abono
+                deudas_afectadas_ids = []
+                for deuda in deudas_a_cobrar:
+                    if saldo_restante_abono <= Decimal("0"):
+                        break
+                    deuda_saldo = Decimal(str(deuda.saldo_pendiente))
+                    monto_aplicado = min(saldo_restante_abono, deuda_saldo)
+                    deuda_saldo_nuevo = deuda_saldo - monto_aplicado
+                    deuda.saldo_pendiente = DecimalMoney(str(deuda_saldo_nuevo))
+                    deuda.estado = EstadoDeuda.PAGADA if deuda_saldo_nuevo <= Decimal("0.01") else EstadoDeuda.PARCIAL
+                    deuda.updated_at = datetime.now(timezone.utc)
+                    await deuda.save(session=session)
+
+                    sale = await Sale.get(deuda.sale_id, session=session)
+                    if sale:
+                        nuevo = EstadoPago.PAGADO if deuda.estado == EstadoDeuda.PAGADA else EstadoPago.PARCIAL
+                        if sale.estado_pago != nuevo:
+                            sale.estado_pago = nuevo
+                            await sale.save(session=session)
+
+                    deudas_afectadas_ids.append(str(deuda.id))
+                    saldo_restante_abono -= monto_aplicado
+
+                # 5. Saldo de la cuenta
+                cuenta.saldo_total = DecimalMoney(str(Decimal(str(cuenta.saldo_total)) - monto_total_abono))
+                if Decimal(str(cuenta.saldo_total)) <= Decimal("0.01"):
+                    cuenta.estado_cuenta = EstadoCuenta.AL_DIA
+                cuenta.updated_at = datetime.now(timezone.utc)
+                await cuenta.save(session=session)
+
+                # 6. Movimientos de caja por cada medio de pago
+                pago_infos = []
+                for p in request.pagos:
+                    pago_infos.append(PagoCreditoItemInfo(
+                        metodo=p.metodo,
+                        monto=DecimalMoney(str(p.monto)),
+                        banco=p.banco,
+                        referencia=p.referencia
+                    ))
+                    await CajaMovimiento(
+                        tenant_id=tenant_id,
+                        sucursal_id=str(caja.sucursal_id),
+                        sesion_id=str(caja.id),
+                        cajero_id=str(user.id),
+                        cajero_name=user.full_name or user.username,
+                        subtipo=CreditoService._subtipo_ingreso(p.metodo),
+                        tipo="INGRESO",
+                        monto=DecimalMoney(str(p.monto)),
+                        descripcion=f"Abono a Crédito Cuenta #{str(cuenta.id)[-6:].upper()}" + (f" - Ref {p.referencia}" if p.referencia else "")
+                    ).insert(session=session)
+
+                # 7. Transacción de crédito + asiento contable
+                transaccion = TransaccionCredito(
+                    tenant_id=tenant_id,
+                    sucursal_id=str(caja.sucursal_id),
+                    cuenta_id=str(cuenta.id),
+                    cliente_id=cuenta.cliente_id,
+                    tipo="ABONO",
+                    monto=DecimalMoney(str(monto_total_abono)),
+                    pagos=pago_infos,
+                    deudas_afectadas=deudas_afectadas_ids,
+                    cajero_id=str(user.id),
+                    cajero_nombre=user.full_name or user.username,
+                    sesion_caja_id=str(caja.id),
+                    notas=request.notas
+                )
+                await transaccion.insert(session=session)
+                await ContabilidadIntegracion.registrar_abono(transaccion, cuenta.cliente_id, user, session)
+
+                return cuenta
+
+    @staticmethod
+    async def anular_abono(
+        transaccion_id: str, user: User, motivo: str = "Error en digitación", cuenta_id: str | None = None
+    ) -> CuentaCredito:
+        return await reintentar_transitorio(
+            lambda: CreditoService._anular_abono_una_vez(transaccion_id, user, motivo, cuenta_id), "anular_abono"
+        )
+
+    @staticmethod
+    def _autorizar_anulacion(transaccion: TransaccionCredito, user: User) -> None:
+        """Matriz anula cualquiera; admin de sucursal, los de su sucursal; cajero, solo los suyos."""
+        rol = user.role
+        if rol in (UserRole.SUPERADMIN, UserRole.ADMIN_MATRIZ):
+            return
+        misma_sucursal = bool(user.sucursal_id) and transaccion.sucursal_id == user.sucursal_id
+        if rol == UserRole.ADMIN_SUCURSAL and misma_sucursal:
+            return
+        if rol == UserRole.CAJERO and misma_sucursal and transaccion.cajero_id == str(user.id):
+            return
+        raise HTTPException(status_code=403, detail="No puedes anular un abono registrado por otro usuario o sucursal.")
+
+    @staticmethod
+    async def _anular_abono_una_vez(
+        transaccion_id: str, user: User, motivo: str, cuenta_id: str | None = None
+    ) -> CuentaCredito:
+        """
+        Revierte un abono: restaura deudas y saldo, registra la salida de caja con
+        el mismo subtipo del ingreso original (así el arqueo cuadra por medio de
+        pago) y publica el contraasiento. Todo en una transacción.
+        """
+        from app.application.services.contabilidad.integracion import ContabilidadIntegracion
+        from app.infrastructure.db import get_client
+
+        tenant_id = user.tenant_id or "default"
+        caja = await CajaSesion.find_one(
+            CajaSesion.tenant_id == tenant_id,
+            CajaSesion.cajero_id == str(user.id),
+            CajaSesion.estado == EstadoSesion.ABIERTA
+        )
+        if not caja:
+            raise HTTPException(
+                status_code=400,
                 detail="Debes tener una sesión de caja abierta para registrar el egreso reverso de este abono."
             )
-            
-        cuenta = await CuentaCredito.get(transaccion.cuenta_id)
-        if not cuenta:
-            raise HTTPException(status_code=404, detail="La cuenta de crédito asociada no existe.")
-            
-        # 2. Restaurar Deudas afectas: Asumimos FIFO distribuido
-        monto_a_restaurar = Decimal(str(transaccion.monto))
-        
-        # We need to distribute this back up precisely as it went down. 
-        # For simplicity, we just add normally to affected deudas if we know how much they took 
-        # But we don't have explicit breakdown per deuda in transaccion, we only have deudas_afectadas array.
-        # Simplest approach for rollback is to simply get those deudas, and add back until monto_a_restaurar runs out.
-        # (It will reverse the FIFO exactly because we loop them over again).
-        deudas = []
-        for d_id in transaccion.deudas_afectadas:
-            d = await Deuda.get(d_id)
-            if d: deudas.append(d)
-                
-        # Sort newest to oldest so we reverse the "last paid" first just in case
-        deudas = sorted(deudas, key=lambda dx: dx.fecha_emision, reverse=True)
-        
-        for deuda in deudas:
-            if monto_a_restaurar <= Decimal("0"):
-                break
-                
-            deuda_monto_original = Decimal(str(deuda.monto_original))
-            deuda_saldo_actual = Decimal(str(deuda.saldo_pendiente))
-            
-            espacio_en_deuda = deuda_monto_original - deuda_saldo_actual
-            if espacio_en_deuda > Decimal("0"):
-                monto_restaurable = min(espacio_en_deuda, monto_a_restaurar)
-                
-                deuda.saldo_pendiente = DecimalMoney(str(deuda_saldo_actual + monto_restaurable))
-                if Decimal(str(deuda.saldo_pendiente)) >= deuda_monto_original:
-                    deuda.estado = EstadoDeuda.PENDIENTE
-                else:
-                    deuda.estado = EstadoDeuda.PARCIAL
-                
-                deuda.updated_at = datetime.now(timezone.utc)
-                await deuda.save()
-                
-                # Check sale to revert status
-                sale = await Sale.get(deuda.sale_id)
-                if sale:
-                    if deuda.estado == EstadoDeuda.PENDIENTE:
-                        sale.estado_pago = EstadoPago.PENDIENTE
-                    else:
-                        sale.estado_pago = EstadoPago.PARCIAL
-                    await sale.save()
-                    
-                monto_a_restaurar -= monto_restaurable
 
-        # 3. Restaurar sumatoria a favor del moroso (Saldo total cuenta)
-        cuenta.saldo_total = DecimalMoney(str(Decimal(str(cuenta.saldo_total)) + Decimal(str(transaccion.monto))))
-        if Decimal(str(cuenta.saldo_total)) > Decimal("0.01"):
-            # Should technically check if any debt is past due, but keeping it simple
-            cuenta.estado_cuenta = EstadoCuenta.MOROSO
-        cuenta.updated_at = datetime.now(timezone.utc)
-        await cuenta.save()
-        
-        # 4. Generar Movimiento EGRESO revertiendo la balanza en caja
-        if transaccion.pagos:
-            for p in transaccion.pagos:
-                subtipo = SubtipoMovimiento.EGRESO_OTROS
-                if p.metodo == "EFECTIVO": subtipo = SubtipoMovimiento.EGRESO_OTROS # Using other to signify refund
-                
-                await CajaMovimiento(
-                    tenant_id=cuenta.tenant_id,
-                    sucursal_id=str(caja.sucursal_id),
-                    sesion_id=str(caja.id),
-                    cajero_id=str(user.id),
-                    cajero_name=user.full_name or user.username,
-                    subtipo=subtipo,
-                    tipo="EGRESO",
-                    monto=DecimalMoney(str(p.monto)),
-                    descripcion=f"ANULACIÓN de Abono Crédito Cuenta #{str(cuenta.id)[-6:].upper()} ({motivo})"
-                ).insert()
-        else:
-             # Fallback if old code
-             await CajaMovimiento(
-                tenant_id=cuenta.tenant_id,
-                sucursal_id=str(caja.sucursal_id),
-                sesion_id=str(caja.id),
-                cajero_id=str(user.id),
-                cajero_name=user.full_name or user.username,
-                subtipo=SubtipoMovimiento.EGRESO_OTROS,
-                tipo="EGRESO",
-                monto=transaccion.monto,
-                descripcion=f"ANULACIÓN de Abono Crédito Cuenta #{str(cuenta.id)[-6:].upper()} ({motivo})"
-            ).insert()
+        client = get_client()
+        async with await client.start_session() as session:
+            async with session.start_transaction():
+                transaccion = await TransaccionCredito.get(transaccion_id, session=session)
+                if not transaccion or transaccion.tenant_id != tenant_id:
+                    raise HTTPException(status_code=404, detail="Transacción no encontrada.")
+                if cuenta_id is not None and transaccion.cuenta_id != cuenta_id:
+                    raise HTTPException(status_code=404, detail="Transacción no encontrada.")
+                CreditoService._autorizar_anulacion(transaccion, user)
+                if transaccion.tipo != "ABONO":
+                    raise HTTPException(status_code=400, detail="Solo se pueden anular transacciones de tipo ABONO.")
+                if transaccion.anulada:
+                    raise HTTPException(status_code=400, detail="Esta transacción ya fue anulada previamente.")
 
-        # 5. Marcar anulación
-        transaccion.anulada = True
-        transaccion.anulada_por = user.full_name or user.username
-        await transaccion.save()
-        
-        return cuenta
+                cuenta = await CuentaCredito.get(transaccion.cuenta_id, session=session)
+                if not cuenta or cuenta.tenant_id != tenant_id:
+                    raise HTTPException(status_code=404, detail="La cuenta de crédito asociada no existe.")
+
+                # Restaurar deudas (de la más nueva a la más antigua)
+                monto_a_restaurar = Decimal(str(transaccion.monto))
+                deudas = []
+                for d_id in transaccion.deudas_afectadas:
+                    d = await Deuda.get(d_id, session=session)
+                    if d:
+                        deudas.append(d)
+                deudas.sort(key=lambda dx: dx.fecha_emision, reverse=True)
+
+                for deuda in deudas:
+                    if monto_a_restaurar <= Decimal("0"):
+                        break
+                    original = Decimal(str(deuda.monto_original))
+                    actual = Decimal(str(deuda.saldo_pendiente))
+                    espacio = original - actual
+                    if espacio <= Decimal("0"):
+                        continue
+                    restaurable = min(espacio, monto_a_restaurar)
+                    deuda.saldo_pendiente = DecimalMoney(str(actual + restaurable))
+                    deuda.estado = EstadoDeuda.PENDIENTE if Decimal(str(deuda.saldo_pendiente)) >= original else EstadoDeuda.PARCIAL
+                    deuda.updated_at = datetime.now(timezone.utc)
+                    await deuda.save(session=session)
+
+                    sale = await Sale.get(deuda.sale_id, session=session)
+                    if sale:
+                        sale.estado_pago = EstadoPago.PENDIENTE if deuda.estado == EstadoDeuda.PENDIENTE else EstadoPago.PARCIAL
+                        await sale.save(session=session)
+                    monto_a_restaurar -= restaurable
+
+                cuenta.saldo_total = DecimalMoney(str(Decimal(str(cuenta.saldo_total)) + Decimal(str(transaccion.monto))))
+                if Decimal(str(cuenta.saldo_total)) > Decimal("0.01"):
+                    cuenta.estado_cuenta = EstadoCuenta.MOROSO
+                cuenta.updated_at = datetime.now(timezone.utc)
+                await cuenta.save(session=session)
+
+                # Salida de caja con el mismo subtipo del ingreso (antes usaba
+                # SubtipoMovimiento.EGRESO_OTROS, que no existe → AttributeError).
+                pagos = transaccion.pagos or [PagoCreditoItemInfo(metodo="EFECTIVO", monto=transaccion.monto)]
+                for p in pagos:
+                    await CajaMovimiento(
+                        tenant_id=tenant_id,
+                        sucursal_id=str(caja.sucursal_id),
+                        sesion_id=str(caja.id),
+                        cajero_id=str(user.id),
+                        cajero_name=user.full_name or user.username,
+                        subtipo=CreditoService._subtipo_ingreso(p.metodo),
+                        tipo="EGRESO",
+                        monto=DecimalMoney(str(p.monto)),
+                        descripcion=f"ANULACIÓN de Abono Crédito Cuenta #{str(cuenta.id)[-6:].upper()} ({motivo})"
+                    ).insert(session=session)
+
+                transaccion.anulada = True
+                transaccion.anulada_por = user.full_name or user.username
+                await transaccion.save(session=session)
+                await ContabilidadIntegracion.revertir_abono(transaccion, motivo, user, session)
+
+                return cuenta

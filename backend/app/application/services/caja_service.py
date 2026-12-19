@@ -1,5 +1,6 @@
 from app.infrastructure.db import get_client
 import logging
+from app.utils.errors import reintentar_transitorio
 from app.utils.errors import CajaErrors, handle_service_error
 from datetime import datetime, timezone
 from fastapi import HTTPException
@@ -76,3 +77,58 @@ class CajaService:
         sesion.notas_cierre          = body.notas
         await sesion.save()
         return sesion
+
+    @staticmethod
+    async def registrar_movimiento_manual(
+        sesion: CajaSesion,
+        current_user: User,
+        tipo: str,
+        subtipo: SubtipoMovimiento,
+        monto,
+        descripcion: str | None,
+        metodo: str = "EFECTIVO",
+        categoria_id: str | None = None,
+    ) -> CajaMovimiento:
+        """Gasto o ingreso manual del cajero + su asiento, en una sola transacción."""
+        monto_dec = DecimalMoney(str(monto))
+        if monto_dec <= 0:
+            raise HTTPException(status_code=400, detail="El monto debe ser mayor a 0.")
+        return await reintentar_transitorio(
+            lambda: CajaService._movimiento_manual_una_vez(
+                sesion, current_user, tipo, subtipo, monto_dec, descripcion, metodo, categoria_id
+            ),
+            "movimiento_caja",
+        )
+
+    @staticmethod
+    async def _movimiento_manual_una_vez(
+        sesion: CajaSesion,
+        current_user: User,
+        tipo: str,
+        subtipo: SubtipoMovimiento,
+        monto_dec,
+        descripcion: str | None,
+        metodo: str,
+        categoria_id: str | None,
+    ) -> CajaMovimiento:
+
+        from app.application.services.contabilidad.integracion import ContabilidadIntegracion
+
+        client = get_client()
+        async with await client.start_session() as session:
+            async with session.start_transaction():
+                mov = CajaMovimiento(
+                    tenant_id   = sesion.tenant_id,
+                    sucursal_id = sesion.sucursal_id,
+                    sesion_id   = str(sesion.id),
+                    cajero_id   = str(current_user.id),
+                    cajero_name = current_user.full_name or current_user.username,
+                    subtipo     = subtipo,
+                    tipo        = tipo,
+                    monto       = monto_dec,
+                    descripcion = descripcion or "Sin descripción",
+                    categoria_id= categoria_id,
+                )
+                await mov.create(session=session)
+                await ContabilidadIntegracion.registrar_movimiento_caja(mov, current_user, session, metodo)
+                return mov
