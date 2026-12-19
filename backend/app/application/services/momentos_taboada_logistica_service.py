@@ -1,3 +1,4 @@
+import math
 from datetime import datetime, timezone
 from typing import List, Dict, Any, Optional
 from fastapi import HTTPException
@@ -11,6 +12,26 @@ from app.domain.models.momentos_taboada import (
 )
 from app.domain.models.sucursal import Sucursal
 from app.domain.models.user import User
+from app.infrastructure.db import get_client
+from app.utils.errors import reintentar_transitorio
+
+
+async def _exigir_saldo_fondo(tenant_id: str, sucursal_id: str, monto: float, session) -> None:
+    """El fondo de la sucursal no puede quedar negativo. Se bloquea el fondo primero
+    (escritura en un documento de bloqueo) para que dos egresos simultáneos choquen."""
+    db = MovimientoCajaChicaTaboada.get_pymongo_collection().database
+    await db["momentos_taboada_bloqueos"].update_one(
+        {"_id": f"{tenant_id}:fondo:{sucursal_id}"},
+        {"$set": {"tenant_id": tenant_id, "ultimo_egreso_at": datetime.now(timezone.utc)}},
+        upsert=True, session=session,
+    )
+    movs = await MovimientoCajaChicaTaboada.find(
+        {"tenant_id": tenant_id, "sucursal_id": sucursal_id}, session=session
+    ).to_list()
+    # Mismo cálculo que el resumen del fondo: ingresos por canje menos egresos.
+    saldo = sum(m.monto for m in movs if m.tipo == "INGRESO_CANJE") - sum(m.monto for m in movs if m.tipo == "EGRESO_FONDO")
+    if monto > round(saldo, 2) + 1e-9:
+        raise HTTPException(status_code=400, detail=f"Saldo insuficiente en el fondo de la promoción (Bs {saldo:.2f})")
 
 
 class MomentosTaboadaLogisticaService:
@@ -210,8 +231,12 @@ class MomentosTaboadaLogisticaService:
         Registra una salida de dinero del fondo promocional (ej: empaques, reposición de cerámica)
         para mantener balance neto real.
         """
-        if monto <= 0:
+        if not math.isfinite(monto) or monto <= 0:
             raise HTTPException(status_code=400, detail="El monto del egreso debe ser mayor a 0")
+        if monto > 1_000_000:
+            raise HTTPException(status_code=400, detail="El monto del egreso supera el máximo permitido")
+        if metodo_pago not in ("EFECTIVO", "QR"):
+            raise HTTPException(status_code=400, detail="Método de pago no permitido para el fondo")
         if not descripcion.strip():
             raise HTTPException(status_code=400, detail="La descripción del gasto es obligatoria")
 
@@ -220,7 +245,9 @@ class MomentosTaboadaLogisticaService:
             if PydanticObjectId.is_valid(sucursal_id)
             else None
         )
-        sucursal_nombre = sucursal.nombre if sucursal else "Sucursal Central"
+        if not sucursal or sucursal.tenant_id != tenant_id:
+            raise HTTPException(status_code=400, detail="Sucursal no válida para esta empresa")
+        sucursal_nombre = sucursal.nombre
 
         egreso = MovimientoCajaChicaTaboada(
             tenant_id=tenant_id,
@@ -228,12 +255,23 @@ class MomentosTaboadaLogisticaService:
             sucursal_nombre=sucursal_nombre,
             tipo="EGRESO_FONDO",
             monto=round(monto, 2),
-            metodo_pago=metodo_pago if metodo_pago in ["EFECTIVO", "QR"] else "EFECTIVO",
-            descripcion=descripcion.strip(),
+            metodo_pago=metodo_pago,
+            descripcion=descripcion.strip()[:300],
             usuario_id=str(current_user.id),
             usuario_nombre=current_user.full_name or current_user.username,
         )
-        await egreso.create()
+
+        async def _guardar() -> None:
+            from app.application.services.contabilidad.integracion import ContabilidadIntegracion
+
+            # El egreso y su asiento (gasto contra caja o banco) se confirman juntos.
+            async with await get_client().start_session() as session:
+                async with session.start_transaction():
+                    await _exigir_saldo_fondo(tenant_id, sucursal_id, egreso.monto, session)
+                    await egreso.insert(session=session)
+                    await ContabilidadIntegracion.registrar_egreso_fondo_promocion(egreso, current_user, session)
+
+        await reintentar_transitorio(_guardar, "egreso_fondo_promocion")
 
         return {
             "status": "success",

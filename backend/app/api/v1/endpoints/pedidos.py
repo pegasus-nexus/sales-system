@@ -16,6 +16,7 @@ from pymongo import ReturnDocument
 from app.domain.models.product import Product
 from app.domain.models.user import User, UserRole
 from app.infrastructure.auth import get_current_active_user
+from app.domain.schemas.pedidos import PedidoCreate
 
 router = APIRouter()
 
@@ -32,15 +33,6 @@ class PedidoRecepcionItem(BaseModel):
 
 class PedidoRecepcion(BaseModel):
     items: List[PedidoRecepcionItem]
-
-
-class PedidoCreate(BaseModel):
-    sucursal_origen_id: str = "CENTRAL"
-    sucursal_destino_id: str
-    items: List[PedidoItemCreate]
-    notas: Optional[str] = None
-    etiquetas_ids: List[str] = []
-    transferencia_directa: bool = False # If true, auto-resolves to RECIBIDO
 
 
 class DespachoData(BaseModel):

@@ -21,6 +21,7 @@ class PedidoItem(BaseModel):
     cantidad_recibida: Optional[int] = None
     precio_mayorista: DecimalMoney
     subtotal: DecimalMoney
+    costo_unitario: Optional[DecimalMoney] = None  # costo del producto al despachar (contabilidad)
 
 
 class PedidoInterno(Document):
@@ -42,6 +43,7 @@ class PedidoInterno(Document):
     notas: Optional[str] = None
     etiquetas_ids: List[str] = Field(default_factory=list)
     total_mayorista: DecimalMoney = DecimalMoney("0.0")        # calculated on despacho
+    valor_costo_enviado: Optional[DecimalMoney] = None          # al costo, para el asiento de tránsito
 
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     aceptado_at: Optional[datetime] = None

@@ -224,39 +224,71 @@ def asiento_ajuste_inventario(
     return b
 
 
-def asiento_traslado_despacho(traslado, valor: Decimal) -> AsientoBorrador:
-    """La mercadería sale de la sucursal de origen y queda en tránsito."""
+def _envio_a_transito(*, prefijo: str, doc_id, fecha, sucursal_id, valor: Decimal, descripcion: str) -> AsientoBorrador:
     b = AsientoBorrador(
         diario=TipoDiario.INVENTARIO,
-        fecha=traslado.created_at,
-        descripcion=f"Traslado {_ref(traslado.id)} despachado a sucursal destino",
-        sucursal_id=traslado.sucursal_origen_id,
-        referencia_tipo="TRASLADO",
-        referencia_id=str(traslado.id),
-        clave_idempotencia=f"TRASLADO:{traslado.id}",
+        fecha=fecha,
+        descripcion=descripcion,
+        sucursal_id=sucursal_id,
+        referencia_tipo=prefijo,
+        referencia_id=str(doc_id),
+        clave_idempotencia=f"{prefijo}:{doc_id}",
     )
     valor = redondear(valor)
     b.debe(valor, rol=R.INVENTARIO_EN_TRANSITO, descripcion="Mercadería en tránsito")
-    b.haber(valor, rol=R.INVENTARIO, descripcion="Salida por traslado")
+    b.haber(valor, rol=R.INVENTARIO, descripcion="Salida a otra sucursal")
     return b
+
+
+def _salida_de_transito(
+    *, prefijo: str, doc_id, fecha, sucursal_id, recibido: Decimal, faltante: Decimal, descripcion: str
+) -> AsientoBorrador:
+    b = AsientoBorrador(
+        diario=TipoDiario.INVENTARIO,
+        fecha=fecha,
+        descripcion=descripcion,
+        sucursal_id=sucursal_id,
+        referencia_tipo=f"{prefijo}_RECEPCION",
+        referencia_id=str(doc_id),
+        clave_idempotencia=f"{prefijo}_RECEPCION:{doc_id}",
+    )
+    recibido, faltante = redondear(recibido), redondear(faltante)
+    b.debe(recibido, rol=R.INVENTARIO, descripcion="Ingreso desde otra sucursal")
+    b.debe(faltante, rol=R.MERMAS_INVENTARIO, descripcion="Faltante en el envío")
+    b.haber(recibido + faltante, rol=R.INVENTARIO_EN_TRANSITO, descripcion="Salida de tránsito")
+    return b
+
+
+def asiento_traslado_despacho(traslado, valor: Decimal) -> AsientoBorrador:
+    """La mercadería sale de la sucursal de origen y queda en tránsito."""
+    return _envio_a_transito(
+        prefijo="TRASLADO", doc_id=traslado.id, fecha=traslado.created_at, sucursal_id=traslado.sucursal_origen_id,
+        valor=valor, descripcion=f"Traslado {_ref(traslado.id)} despachado a sucursal destino",
+    )
 
 
 def asiento_traslado_recepcion(traslado, recibido: Decimal, faltante: Decimal, fecha) -> AsientoBorrador:
     """La destino recibe: sale de tránsito; lo no recibido es merma del traslado."""
-    b = AsientoBorrador(
-        diario=TipoDiario.INVENTARIO,
-        fecha=fecha,
-        descripcion=f"Traslado {_ref(traslado.id)} recibido",
-        sucursal_id=traslado.sucursal_destino_id,
-        referencia_tipo="TRASLADO_RECEPCION",
-        referencia_id=str(traslado.id),
-        clave_idempotencia=f"TRASLADO_RECEPCION:{traslado.id}",
+    return _salida_de_transito(
+        prefijo="TRASLADO", doc_id=traslado.id, fecha=fecha, sucursal_id=traslado.sucursal_destino_id,
+        recibido=recibido, faltante=faltante, descripcion=f"Traslado {_ref(traslado.id)} recibido",
     )
-    recibido, faltante = redondear(recibido), redondear(faltante)
-    b.debe(recibido, rol=R.INVENTARIO, descripcion="Ingreso por traslado")
-    b.debe(faltante, rol=R.MERMAS_INVENTARIO, descripcion="Faltante en traslado")
-    b.haber(recibido + faltante, rol=R.INVENTARIO_EN_TRANSITO, descripcion="Salida de tránsito")
-    return b
+
+
+def asiento_pedido_despacho(pedido, valor: Decimal, fecha) -> AsientoBorrador:
+    """Pedido interno despachado: misma empresa, la mercadería pasa a tránsito al costo."""
+    return _envio_a_transito(
+        prefijo="PEDIDO_INTERNO", doc_id=pedido.id, fecha=fecha, sucursal_id=pedido.sucursal_origen_id or "CENTRAL",
+        valor=valor, descripcion=f"Pedido interno {_ref(pedido.id)} despachado",
+    )
+
+
+def asiento_pedido_recepcion(pedido, recibido: Decimal, faltante: Decimal, fecha) -> AsientoBorrador:
+    return _salida_de_transito(
+        prefijo="PEDIDO_INTERNO", doc_id=pedido.id, fecha=fecha,
+        sucursal_id=pedido.sucursal_destino_id or pedido.sucursal_id,
+        recibido=recibido, faltante=faltante, descripcion=f"Pedido interno {_ref(pedido.id)} recibido",
+    )
 
 
 # ── Proveedores (Fase 3b) ───────────────────────────────────────────────────
@@ -292,4 +324,41 @@ def asiento_pago_proveedor(cxp, pago) -> AsientoBorrador:
         tercero_id=cxp.proveedor_id, tercero_tipo="PROVEEDOR",
     )
     b.haber(monto, rol=rol_medio, descripcion=f"Pago a proveedor ({pago.metodo_pago})")
+    return b
+
+
+# ── Momentos Taboada (Fase 3b) ──────────────────────────────────────────────
+
+def asiento_copago_canje(canje) -> AsientoBorrador:
+    """Copago del cliente al canjear un premio: entra al fondo de la promoción como otro ingreso."""
+    b = AsientoBorrador(
+        diario=TipoDiario.CAJA,
+        fecha=canje.created_at,
+        descripcion=f"Copago canje {canje.premio_nombre} ({canje.cliente_nombre})",
+        sucursal_id=canje.sucursal_id,
+        referencia_tipo="CANJE_MOMENTOS",
+        referencia_id=str(canje.id),
+        clave_idempotencia=f"CANJE_MOMENTOS:{canje.id}",
+    )
+    monto = redondear(canje.copago_bs)
+    if monto > CERO:
+        b.debe(monto, rol=rol_por_metodo(canje.metodo_pago), descripcion="Copago recibido")
+        b.haber(monto, rol=R.OTROS_INGRESOS, descripcion="Copago de canje Momentos Taboada")
+    return b
+
+
+def asiento_egreso_fondo_promocion(mov) -> AsientoBorrador:
+    """Gasto pagado con el fondo de la promoción (empaques, reposición…)."""
+    b = AsientoBorrador(
+        diario=TipoDiario.CAJA,
+        fecha=mov.created_at,
+        descripcion=f"Gasto fondo promoción: {mov.descripcion}",
+        sucursal_id=mov.sucursal_id,
+        referencia_tipo="FONDO_PROMOCION",
+        referencia_id=str(mov.id),
+        clave_idempotencia=f"FONDO_PROMOCION:{mov.id}",
+    )
+    monto = redondear(mov.monto)
+    b.debe(monto, rol=R.GASTOS_CAJA, descripcion=mov.descripcion)
+    b.haber(monto, rol=rol_por_metodo(mov.metodo_pago), descripcion="Salida del fondo de promoción")
     return b
