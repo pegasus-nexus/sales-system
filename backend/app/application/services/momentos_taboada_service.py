@@ -309,105 +309,10 @@ class MomentosTaboadaService:
         payload: dict[str, Any],
         current_user: User,
     ) -> dict[str, Any]:
-        """
-        Registra un canje de premio:
-        1. Valida que el premio exista y tenga stock en la sucursal seleccionada.
-        2. Valida que el cliente cuente con los sellos requeridos.
-        3. Descuenta 1 unidad del stock de la sucursal.
-        4. Registra el canje inmutablemente.
-        5. Registra el ingreso en la Caja Chica / Fondo de la Promoción (separado del POS).
-        """
-        premio_id = payload.get("premio_id")
-        sucursal_id = payload.get("sucursal_id")
-        cliente_telefono = str(payload.get("cliente_telefono", "")).strip()
-        cliente_nombre = str(payload.get("cliente_nombre", "")).strip() or "Cliente"
-        metodo_pago = payload.get("metodo_pago", "EFECTIVO")
-        notas = payload.get("notas", "")
+        """Registra un canje (transaccional, con asiento del copago): ver momentos_taboada_canje_service."""
+        from app.application.services.momentos_taboada_canje_service import registrar_canje
 
-        if not premio_id or not sucursal_id or not cliente_telefono:
-            raise HTTPException(status_code=400, detail="Faltan datos obligatorios (premio, sucursal, teléfono)")
-
-        premio = await PremioMomentosTaboada.get(PydanticObjectId(premio_id))
-        if not premio or premio.tenant_id != tenant_id:
-            raise HTTPException(status_code=404, detail="Premio no encontrado")
-
-        # 1. Validar stock en la sucursal
-        stock_actual = premio.stock_por_sucursal.get(sucursal_id, 0)
-        if stock_actual <= 0:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Stock agotado de '{premio.nombre}' en la sucursal seleccionada. Stock disponible: 0",
-            )
-
-        # 2. Validar sellos disponibles del cliente
-        consulta_sellos = await MomentosTaboadaService.buscar_cliente_sellos(tenant_id, cliente_telefono)
-        sellos_disponibles = consulta_sellos["balance"]["sellos_disponibles"]
-
-        if sellos_disponibles < premio.sellos_requeridos:
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    f"Sellos insuficientes. Se requieren {premio.sellos_requeridos} sellos, "
-                    f"pero el cliente tiene {sellos_disponibles} sellos disponibles."
-                ),
-            )
-
-        # La sucursal debe existir y pertenecer al tenant
-        sucursal = await Sucursal.get(PydanticObjectId(sucursal_id)) if PydanticObjectId.is_valid(sucursal_id) else None
-        if not sucursal or sucursal.tenant_id != tenant_id:
-            raise HTTPException(status_code=400, detail="Sucursal no válida para esta empresa")
-        sucursal_nombre = sucursal.nombre
-
-        # 3. Descontar stock atómicamente
-        premio.stock_por_sucursal[sucursal_id] = stock_actual - 1
-        premio.updated_at = datetime.now(UTC)
-        await premio.save()
-
-        # 4. Crear Canje
-        nuevo_canje = CanjeMomentosTaboada(
-            tenant_id=tenant_id,
-            sucursal_id=sucursal_id,
-            sucursal_nombre=sucursal_nombre,
-            cliente_id=consulta_sellos["cliente"]["id"],
-            cliente_nombre=consulta_sellos["cliente"]["nombre"] or cliente_nombre,
-            cliente_telefono=cliente_telefono,
-            premio_id=str(premio.id),
-            premio_codigo=premio.codigo,
-            premio_nombre=premio.nombre,
-            sellos_utilizados=premio.sellos_requeridos,
-            copago_bs=premio.copago_bs,
-            metodo_pago=metodo_pago,
-            cajero_id=str(current_user.id),
-            cajero_nombre=current_user.full_name or current_user.username,
-            estado="COMPLETADO",
-            notas=notas,
-        )
-        await nuevo_canje.create()
-
-        # 5. Registrar en Caja Chica / Fondo Separado de la Promoción (OPCIÓN B)
-        movimiento_fondo = MovimientoCajaChicaTaboada(
-            tenant_id=tenant_id,
-            sucursal_id=sucursal_id,
-            sucursal_nombre=sucursal_nombre,
-            tipo="INGRESO_CANJE",
-            monto=premio.copago_bs,
-            metodo_pago=metodo_pago,
-            canje_id=str(nuevo_canje.id),
-            descripcion=f"Aporte Canje {premio.nombre} ({premio.sellos_requeridos} sellos + Bs {premio.copago_bs})",
-            usuario_id=str(current_user.id),
-            usuario_nombre=current_user.full_name or current_user.username,
-        )
-        await movimiento_fondo.create()
-
-        return {
-            "status": "success",
-            "message": f"Canje registrado con éxito: {premio.nombre}",
-            "canje_id": str(nuevo_canje.id),
-            "sellos_descontados": premio.sellos_requeridos,
-            "sellos_restantes": sellos_disponibles - premio.sellos_requeridos,
-            "copago_recaudado_bs": premio.copago_bs,
-            "stock_restante_sucursal": premio.stock_por_sucursal[sucursal_id],
-        }
+        return await registrar_canje(tenant_id, payload, current_user)
 
     @staticmethod
     async def get_dashboard_metricas(tenant_id: str) -> dict[str, Any]:

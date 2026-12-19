@@ -4,6 +4,9 @@ from datetime import UTC, datetime
 from fastapi import HTTPException
 from pymongo import ReturnDocument
 
+from app.application.services.contabilidad.integracion import ContabilidadIntegracion
+from app.application.services.pedidos_contabilidad import costear_pedido, valor_recibido
+from app.application.services.pedidos_validacion import validar_creacion_pedido
 from app.domain.models.inventario import Inventario, InventoryLog, TipoMovimiento
 from app.domain.models.pedido_interno import EstadoPedido, PedidoInterno, PedidoItem
 from app.domain.models.product import Product
@@ -26,15 +29,7 @@ class PedidosService:
     @staticmethod
     async def crear_pedido(data: PedidoCreate, current_user: User) -> PedidoInterno:
         tenant_id = current_user.tenant_id or ""
-        if data.sucursal_origen_id == "CENTRAL" and current_user.role == UserRole.SUPERVISOR:
-            raise HTTPException(status_code=403, detail="Los Supervisores no pueden pedir directo a Matriz, solo a Sucursales Físicas")
-
-        if current_user.role in [UserRole.ADMIN_SUCURSAL, UserRole.VENDEDOR] and data.sucursal_destino_id != current_user.sucursal_id:
-            raise HTTPException(status_code=403, detail="No puedes crear solicitudes de entrada para otras sucursales")
-
-        if current_user.role == UserRole.SUPERVISOR and data.transferencia_directa:
-            if data.sucursal_origen_id != current_user.sucursal_id and data.sucursal_destino_id != current_user.sucursal_id:
-                raise HTTPException(status_code=403, detail="Solo puedes transferir inventario desde o hacia tu propia bodega de Supervisor")
+        await validar_creacion_pedido(data, current_user)
 
         client = get_client()
         try:
@@ -217,10 +212,15 @@ class PedidosService:
                                 notas=f"Recepción directa desde {data.sucursal_origen_id}"
                             ).create(session=session)
 
+                    if data.transferencia_directa:
+                        await costear_pedido(pedido, session)
                     await pedido.create(session=session)
-
-
-
+                    if data.transferencia_directa:
+                        # Envío y recepción en el mismo acto: tránsito entra y sale (sin faltante).
+                        await ContabilidadIntegracion.registrar_pedido_despacho(pedido, current_user, session)
+                        await ContabilidadIntegracion.registrar_pedido_recepcion(
+                            pedido, valor_recibido(pedido), current_user, session
+                        )
                     return pedido
         except HTTPException:
             raise
@@ -365,7 +365,9 @@ class PedidosService:
                     pedido.despachado_at = datetime.now(UTC)
                     pedido.despachado_por = str(current_user.id)
                     pedido.total_mayorista = total
+                    await costear_pedido(pedido, session)
                     await pedido.save(session=session)
+                    await ContabilidadIntegracion.registrar_pedido_despacho(pedido, current_user, session)
                     return pedido
 
         try:
@@ -374,7 +376,6 @@ class PedidosService:
             raise
         except Exception as e:
             raise handle_service_error(e, "al despachar el pedido")
-
 
 
     @staticmethod
@@ -480,6 +481,9 @@ class PedidosService:
                     pedido.recibido_at = datetime.now(UTC)
                     pedido.recibido_por = str(current_user.id)
                     await pedido.save(session=session)
+                    await ContabilidadIntegracion.registrar_pedido_recepcion(
+                        pedido, valor_recibido(pedido), current_user, session
+                    )
                     return pedido
         except HTTPException:
             raise

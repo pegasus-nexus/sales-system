@@ -117,6 +117,26 @@ class ContabilidadIntegracion:
             traslado.tenant_id, f"TRASLADO:{traslado.id}", "Cancelación de traslado", user, session
         )
 
+    # ── Pedidos internos (Fase 3b) ─────────────────────────────────────────
+    @staticmethod
+    async def registrar_pedido_despacho(pedido, user, session) -> AsientoContable | None:
+        valor = redondear(pedido.valor_costo_enviado or 0)
+        return await _publicar(
+            pedido.tenant_id, reglas.asiento_pedido_despacho(pedido, valor, pedido.despachado_at), user, session
+        )
+
+    @staticmethod
+    async def registrar_pedido_recepcion(pedido, recibido_costo, user, session) -> AsientoContable | None:
+        # Pedido despachado antes de la Fase 3b: sin asiento de salida no hay tránsito que cerrar.
+        despacho = await repositorio_asientos().por_clave(pedido.tenant_id, f"PEDIDO_INTERNO:{pedido.id}", session=session)
+        if not despacho:
+            logger.info("Pedido %s sin asiento de despacho; recepción no contabilizada.", pedido.id)
+            return None
+        enviado = redondear(pedido.valor_costo_enviado or 0)
+        recibido = redondear(recibido_costo)
+        borrador = reglas.asiento_pedido_recepcion(pedido, recibido, enviado - recibido, pedido.recibido_at)
+        return await _publicar(pedido.tenant_id, borrador, user, session)
+
     # ── Proveedores (Fase 3b) ──────────────────────────────────────────────
     @staticmethod
     async def registrar_pago_proveedor(cxp, pago, user, session) -> AsientoContable | None:
@@ -136,3 +156,12 @@ class ContabilidadIntegracion:
         return await _revertir_por_clave(
             reception.tenant_id, f"COMPRA:{reception.id}", f"Anulación de compra ({motivo})", user, session
         )
+
+    # ── Momentos Taboada (Fase 3b) ─────────────────────────────────────────
+    @staticmethod
+    async def registrar_copago_canje(canje, user, session) -> AsientoContable | None:
+        return await _publicar(canje.tenant_id, reglas.asiento_copago_canje(canje), user, session)
+
+    @staticmethod
+    async def registrar_egreso_fondo_promocion(mov, user, session) -> AsientoContable | None:
+        return await _publicar(mov.tenant_id, reglas.asiento_egreso_fondo_promocion(mov), user, session)

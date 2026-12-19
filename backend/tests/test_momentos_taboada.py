@@ -262,12 +262,16 @@ async def test_registrar_egreso_caja_chica():
 
     mock_sucursal = MagicMock()
     mock_sucursal.nombre = "Sucursal Prado"
+    mock_sucursal.tenant_id = tenant_id
 
+    # La persistencia real (egreso + asiento en una transacción) la cubre
+    # tests/test_contabilidad_pedidos_canjes.py contra un replica set.
     with patch("app.domain.models.sucursal.Sucursal.get", new_callable=AsyncMock, return_value=mock_sucursal), \
+         patch("app.application.services.momentos_taboada_logistica_service.reintentar_transitorio",
+               new_callable=AsyncMock) as mock_guardar, \
          patch("app.application.services.momentos_taboada_logistica_service.MovimientoCajaChicaTaboada") as mock_egreso_cls:
 
         mock_egreso_inst = mock_egreso_cls.return_value
-        mock_egreso_inst.create = AsyncMock()
         mock_egreso_inst.id = ObjectId("650000000000000000000077")
 
         res = await MomentosTaboadaLogisticaService.registrar_egreso_caja_chica(
@@ -280,7 +284,7 @@ async def test_registrar_egreso_caja_chica():
         )
 
         assert res["status"] == "success"
-        mock_egreso_inst.create.assert_awaited_once()
+        mock_guardar.assert_awaited_once()
 
 
 @pytest.mark.asyncio

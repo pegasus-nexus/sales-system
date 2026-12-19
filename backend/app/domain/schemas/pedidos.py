@@ -6,7 +6,7 @@ consumed by both the API layer and the application/services layer.
 They must NOT import from application or infrastructure.
 """
 
-from typing import List, Optional
+from typing import Annotated, List, Optional
 from pydantic import BaseModel, Field
 
 
@@ -20,9 +20,11 @@ class PedidoCreate(BaseModel):
     """Request body for creating a new internal transfer/order."""
     sucursal_origen_id: str = "CENTRAL"
     sucursal_destino_id: str
-    items: List[PedidoItemCreate]
-    notas: Optional[str] = None
+    items: List[PedidoItemCreate] = Field(..., min_length=1, max_length=200)
+    notas: Optional[str] = Field(None, max_length=500)
     transferencia_directa: bool = False  # If True, skips ACEPTADO/DESPACHADO and completes immediately
+    # El servicio lo guarda en el pedido; faltaba en el schema y crear un pedido fallaba con 500.
+    etiquetas_ids: List[Annotated[str, Field(max_length=64)]] = Field(default_factory=list, max_length=20)
 
 
 class PedidoRecepcionItem(BaseModel):
