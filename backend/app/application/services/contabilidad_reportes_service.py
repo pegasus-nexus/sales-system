@@ -144,6 +144,7 @@ class ContabilidadReportesService:
             "tenant_id": tenant_id, 
             "fecha": {"$gte": fecha_inicio, "$lte": fecha_fin},
             "tipo": "ABONO",
+            "sale_id": None,  # excluye reversos de ventas anuladas: no son cobros
             "is_active": True
         }).to_list()
         cobros_creditos = sum((Decimal(str(c.monto)) for c in creditos), Decimal("0"))
