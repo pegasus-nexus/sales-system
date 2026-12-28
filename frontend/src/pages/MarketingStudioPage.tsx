@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Clapperboard, FileText, Loader2, Megaphone, Palette, Sparkles, Trash2, Wand2 } from 'lucide-react';
+import { Clapperboard, FileText, Film, Loader2, Megaphone, Palette, Sparkles, Trash2, Wand2 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
     deleteMarketingVideo,
@@ -15,6 +15,7 @@ import {
 import GuionView from '../components/marketing/GuionView';
 import FlowPackageView from '../components/marketing/FlowPackageView';
 import BrandEditor from '../components/marketing/BrandEditor';
+import ProductionView from '../components/marketing/ProductionView';
 
 const ESTADOS: { value: EstadoVideo; label: string; cls: string }[] = [
     { value: 'GUION_LISTO', label: 'Guion listo', cls: 'bg-slate-100 text-slate-700' },
@@ -26,7 +27,7 @@ const ESTADOS: { value: EstadoVideo; label: string; cls: string }[] = [
 const estadoInfo = (e: EstadoVideo) => ESTADOS.find((x) => x.value === e) ?? ESTADOS[0];
 
 type MainTab = 'videos' | 'marca';
-type DetailTab = 'guion' | 'flow';
+type DetailTab = 'guion' | 'flow' | 'produccion';
 
 export default function MarketingStudioPage() {
     const queryClient = useQueryClient();
@@ -63,6 +64,7 @@ export default function MarketingStudioPage() {
         mutationFn: (id: string) => generateFlowPackage(id),
         onSuccess: (video) => {
             upsert(video);
+            queryClient.invalidateQueries({ queryKey: ['marketing-clips', video.id] });
             setDetailTab('flow');
             toast.success('Prompts para Flow listos');
         },
@@ -91,7 +93,7 @@ export default function MarketingStudioPage() {
                     </div>
                     <div>
                         <h1 className="text-2xl font-bold text-slate-900">Estudio de Marketing</h1>
-                        <p className="text-sm text-slate-500">Videos diarios de Pegasus Nexus: guion con IA → prompts para Google Flow</p>
+                        <p className="text-sm text-slate-500">Videos diarios de Pegasus Nexus: guion → prompts → video final con IA</p>
                     </div>
                 </div>
                 <div className="flex rounded-xl bg-slate-100 p-1">
@@ -151,7 +153,7 @@ export default function MarketingStudioPage() {
                                 return (
                                     <button
                                         key={v.id}
-                                        onClick={() => { setSelectedId(v.id); setDetailTab(v.paquete_flow ? 'flow' : 'guion'); }}
+                                        onClick={() => { setSelectedId(v.id); setDetailTab(v.final_url ? 'produccion' : v.paquete_flow ? 'flow' : 'guion'); }}
                                         className={`w-full rounded-xl border p-3 text-left transition-colors ${
                                             v.id === selected?.id ? 'border-indigo-300 bg-indigo-50' : 'border-slate-200 bg-white hover:bg-slate-50'
                                         }`}
@@ -197,8 +199,8 @@ export default function MarketingStudioPage() {
                                 </div>
 
                                 <div className="flex items-center justify-between gap-3 border-b border-slate-200">
-                                    <div className="flex gap-1">
-                                        {([['guion', 'Guion', FileText], ['flow', 'Prompts Flow', Clapperboard]] as const).map(([key, label, Icon]) => (
+                                    <div className="flex gap-1 overflow-x-auto">
+                                        {([['guion', 'Guion', FileText], ['flow', 'Prompts', Clapperboard], ['produccion', 'Producción', Film]] as const).map(([key, label, Icon]) => (
                                             <button
                                                 key={key}
                                                 onClick={() => setDetailTab(key)}
@@ -226,6 +228,7 @@ export default function MarketingStudioPage() {
                                         ? <FlowPackageView paquete={selected.paquete_flow} />
                                         : <p className="text-center text-sm text-slate-400 py-12">Genera los prompts para Flow con el botón de arriba.</p>
                                 )}
+                                {detailTab === 'produccion' && <ProductionView video={selected} onVideoUpdated={upsert} />}
                             </div>
                         )}
                     </main>

@@ -1,4 +1,5 @@
 """Generador de contenido de marketing usando Gemini (misma API key que el chatbot)."""
+import asyncio
 import json
 import logging
 import re
@@ -13,6 +14,7 @@ from app.domain.repositories.marketing_repository import (
 logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "gemini-pro-latest"
+TIMEOUT_S = 120.0
 _FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
 
 
@@ -43,9 +45,11 @@ class GeminiMarketingGenerator(MarketingContentGenerator):
             model=settings.MARKETING_GEMINI_MODEL or DEFAULT_MODEL,
             temperature=0.8,
             google_api_key=api_key,
+            max_retries=2,  # intentos en total; por defecto son 6
+            timeout=TIMEOUT_S,
         )
         try:
-            response = await llm.ainvoke(prompt)
+            response = await asyncio.wait_for(llm.ainvoke(prompt), TIMEOUT_S)
         except Exception as exc:  # errores de red / cuota del proveedor
             # Solo en logs del servidor (privados): el motivo real que da Google.
             # El mensaje del proveedor no incluye la API key.
