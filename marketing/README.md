@@ -18,6 +18,16 @@ Después:
 3. Graba en pantalla las escenas marcadas como `GRABACIÓN DE PANTALLA` (la IA no puede mostrar la interfaz real del sistema).
 4. Une todo en CapCut u otro editor siguiendo la lista de edición.
 
+## Activar el Estudio de Marketing en el sistema
+La pantalla funciona sin claves, pero no genera nada y avisa cuáles faltan. Para activarla, en Render → servicio del backend → **Environment**:
+
+| Variable | Para qué |
+|---|---|
+| `GEMINI_API_KEY` | Guiones, prompts y clips. Los clips requieren facturación activa en Google |
+| `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Guardar los clips y unir el video final |
+
+Guarda, espera a que Render reinicie el servicio y genera **un solo clip** de prueba antes de producir un video entero. Los topes diarios (20 clips, 50 textos) se cambian con `MARKETING_MAX_CLIPS_PER_DAY` y `MARKETING_MAX_TEXTS_PER_DAY`.
+
 ## Archivos
 - `marca.md`: el brief de marca. **Completa los campos [COMPLETAR]** antes del primer video.
 - `temas-usados.md`: registro para no repetir temas.

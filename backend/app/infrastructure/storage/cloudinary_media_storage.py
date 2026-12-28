@@ -38,6 +38,10 @@ def concat_transformation(public_ids: list[str]) -> list[dict]:
 
 
 class CloudinaryMediaStorage(MediaStorage):
+    def missing_config(self) -> list[str]:
+        claves = ("CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET")
+        return [c for c in claves if not getattr(settings, c)]
+
     async def upload_video(self, data: bytes | BinaryIO, public_id: str) -> StoredMedia:
         _configure()
         opciones: dict = {}

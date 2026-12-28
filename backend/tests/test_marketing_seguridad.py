@@ -19,7 +19,11 @@ from app.application.services.marketing_service import MarketingNotFoundError, M
 from app.core.config import settings
 from app.domain.models.marketing import PLATFORM_SCOPE
 from app.domain.repositories.marketing_production_repository import MarketingConflictError, MarketingLimitError
-from app.domain.repositories.marketing_repository import MarketingGenerationError
+from app.domain.repositories.marketing_repository import (
+    MarketingContentGenerator,
+    MarketingGenerationError,
+    MarketingNotConfiguredError,
+)
 from app.infrastructure.ai import gemini_marketing_generator as texto
 from app.infrastructure.ai import gemini_omni_video_generator as gemini
 from app.infrastructure.core.observability import init_sentry
@@ -38,6 +42,11 @@ from tests.test_marketing_produccion_adaptadores import (  # noqa: F401  (fixtur
 )
 from tests.test_marketing_produccion_http import MP4, _app, _cliente, sin_rate_limit  # noqa: F401
 from tests.test_marketing_service import FLOW_OK
+
+
+class FakeText(MarketingContentGenerator):
+    async def generate_json(self, prompt):
+        return {}
 
 
 class GuionesFalsos:
@@ -80,7 +89,7 @@ async def test_tope_diario_de_textos_corta_antes_de_llamar(monkeypatch):
     monkeypatch.setattr(settings, "MARKETING_MAX_TEXTS_PER_DAY", 1)
     llamadas = []
 
-    class Gen:
+    class Gen(FakeText):
         async def generate_json(self, prompt):
             llamadas.append(prompt)
             return {}
@@ -266,6 +275,26 @@ async def test_content_length_falso_con_chunked_se_corta(monkeypatch):
         server.should_exit = True
         await tarea
     assert b" 413 " in linea and svc.storage.uploads == []
+
+
+# ---- Sin claves: avisa y no gasta ----
+async def test_sin_claves_avisa_sin_gastar_cupo(monkeypatch):
+    for clave in ("GEMINI_API_KEY", "CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET"):
+        monkeypatch.setattr(settings, clave, "")
+    video = _video()
+    svc, spawned = _service(video)
+    svc.generator, svc.storage = gemini.GeminiOmniVideoGenerator(), almacen.CloudinaryMediaStorage()
+    async with _cliente(_app(svc)) as http:
+        uso = (await http.get("/marketing/uso")).json()
+        r = await http.post(f"/marketing/videos/{video.id}/produccion")
+    assert uso["faltan_ia"] == ["GEMINI_API_KEY"] and len(uso["faltan_almacenamiento"]) == 3
+    assert r.status_code == 409 and "GEMINI_API_KEY" in r.json()["detail"]
+    assert spawned == [] and svc.clips.quota == {} and svc.clips.clips == {}
+
+    clips = FakeClips()
+    with pytest.raises(MarketingNotConfiguredError):
+        await cupo.QuotaContentGenerator(texto.GeminiMarketingGenerator(), clips).generate_json("x")
+    assert clips.quota == {}
 
 
 # ---- Sentry ----

@@ -63,6 +63,8 @@ export default function ProductionView({ video, onVideoUpdated }: Props) {
         : video.paquete_flow.clips.length;
     const activos = clips.filter((c) => c.estado !== 'OMITIDO');
     const listoParaUnir = activos.length > 0 && activos.every((c) => c.estado === 'LISTO');
+    const sinAlmacen = !!uso?.faltan_almacenamiento?.length;
+    const sinProducir = sinAlmacen || !!uso?.faltan_ia?.length;
     const generando = clips.some((c) => c.estado === 'GENERANDO');
     const costo = uso ? (iaPendientes * uso.costo_por_clip_usd).toFixed(2) : null;
     const publicacion = video.guion.publicacion;
@@ -91,7 +93,7 @@ export default function ProductionView({ video, onVideoUpdated }: Props) {
                 <div className="flex flex-wrap gap-2">
                     <button
                         onClick={producir}
-                        disabled={startMut.isPending || iaPendientes === 0}
+                        disabled={sinProducir || startMut.isPending || iaPendientes === 0}
                         className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-white/15 px-3 py-2 text-sm font-semibold hover:bg-white/25 disabled:opacity-50"
                     >
                         {startMut.isPending ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />}
@@ -99,7 +101,7 @@ export default function ProductionView({ video, onVideoUpdated }: Props) {
                     </button>
                     <button
                         onClick={() => finalMut.mutate()}
-                        disabled={!listoParaUnir || finalMut.isPending}
+                        disabled={sinAlmacen || !listoParaUnir || finalMut.isPending}
                         className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-white px-3 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
                         title={listoParaUnir ? '' : 'Todos los segmentos deben estar listos u omitidos'}
                     >
@@ -150,14 +152,22 @@ export default function ProductionView({ video, onVideoUpdated }: Props) {
 
             <div className="space-y-3">
                 {clips.map((clip) => (
-                    <ClipCard key={clip.id} clip={clip} videoId={video.id} onChanged={refresh} />
+                    <ClipCard key={clip.id} clip={clip} videoId={video.id} onChanged={refresh} sinProducir={sinProducir} sinAlmacen={sinAlmacen} />
                 ))}
             </div>
         </div>
     );
 }
 
-function ClipCard({ clip, videoId, onChanged }: { clip: MarketingClip; videoId: string; onChanged: () => void }) {
+interface ClipCardProps {
+    clip: MarketingClip;
+    videoId: string;
+    onChanged: () => void;
+    sinProducir: boolean;
+    sinAlmacen: boolean;
+}
+
+function ClipCard({ clip, videoId, onChanged, sinProducir, sinAlmacen }: ClipCardProps) {
     const [prompt, setPrompt] = useState(clip.prompt);
     const info = ESTADO_CLIP[clip.estado];
     const ocupado = clip.estado === 'GENERANDO';
@@ -222,17 +232,18 @@ function ClipCard({ clip, videoId, onChanged }: { clip: MarketingClip; videoId: 
                         {clip.tipo === 'IA' && (
                             <button
                                 onClick={() => regenMut.mutate()}
-                                disabled={ocupado || regenMut.isPending || clip.estado === 'OMITIDO'}
+                                disabled={sinProducir || ocupado || regenMut.isPending || clip.estado === 'OMITIDO'}
                                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
                             >
                                 <RefreshCw size={13} /> {clip.estado === 'PENDIENTE' ? 'Generar' : 'Regenerar'}
                             </button>
                         )}
-                        <label className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50 ${ocupado || uploadMut.isPending ? 'pointer-events-none opacity-50' : ''}`}>
+                        <label className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50 ${sinAlmacen || ocupado || uploadMut.isPending ? 'pointer-events-none opacity-50' : ''}`}>
                             {uploadMut.isPending ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />}
                             {clip.tipo === 'PANTALLA' ? 'Subir grabación' : 'Reemplazar con video propio'}
                             <input
                                 type="file"
+                                disabled={sinAlmacen || ocupado || uploadMut.isPending}
                                 accept="video/mp4,video/quicktime,video/webm"
                                 className="hidden"
                                 onChange={(e) => {

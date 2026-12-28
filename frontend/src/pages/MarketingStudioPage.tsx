@@ -7,6 +7,7 @@ import {
     generateFlowPackage,
     generateScript,
     getMarketingBrand,
+    getMarketingUso,
     listMarketingVideos,
     setVideoEstado,
     type EstadoVideo,
@@ -39,6 +40,10 @@ export default function MarketingStudioPage() {
 
     const { data: videos = [], isLoading } = useQuery({ queryKey: ['marketing-videos'], queryFn: listMarketingVideos });
     const { data: brand } = useQuery({ queryKey: ['marketing-brand'], queryFn: getMarketingBrand });
+
+    const { data: uso } = useQuery({ queryKey: ['marketing-uso'], queryFn: getMarketingUso });
+    const sinIA = !!uso?.faltan_ia?.length;
+    const faltan = [...(uso?.faltan_ia ?? []), ...(uso?.faltan_almacenamiento ?? [])];
 
     const selected = videos.find((v) => v.id === selectedId) ?? videos[0] ?? null;
 
@@ -111,6 +116,13 @@ export default function MarketingStudioPage() {
                 </div>
             </header>
 
+            {faltan.length > 0 && (
+                <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+                    <p className="font-bold">Falta activar {sinIA ? 'la generación con IA' : 'el guardado de videos'}</p>
+                    <p className="mt-1 break-words">Agrega en Render: <b>{faltan.join(', ')}</b>. Mientras tanto puedes ver los videos y editar la marca.</p>
+                </div>
+            )}
+
             {mainTab === 'marca' ? (
                 <BrandEditor />
             ) : (
@@ -135,7 +147,7 @@ export default function MarketingStudioPage() {
                             </select>
                             <button
                                 onClick={() => scriptMut.mutate()}
-                                disabled={scriptMut.isPending}
+                                disabled={sinIA || scriptMut.isPending}
                                 className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-fuchsia-600 to-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:opacity-95 disabled:opacity-60"
                             >
                                 {scriptMut.isPending ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
@@ -214,7 +226,7 @@ export default function MarketingStudioPage() {
                                     </div>
                                     <button
                                         onClick={() => flowMut.mutate(selected.id)}
-                                        disabled={flowMut.isPending}
+                                        disabled={sinIA || flowMut.isPending}
                                         className="mb-1.5 inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-700 disabled:opacity-60"
                                     >
                                         {flowMut.isPending ? <Loader2 size={14} className="animate-spin" /> : <Clapperboard size={14} />}

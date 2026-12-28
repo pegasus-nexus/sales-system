@@ -95,6 +95,9 @@ class GeminiOmniVideoGenerator(VideoClipGenerator):
         self.timeout_s = timeout_s
         self.model_name = settings.MARKETING_VIDEO_MODEL or "gemini-omni-1.2-flash"
 
+    def missing_config(self) -> list[str]:
+        return [] if settings.GEMINI_API_KEY else ["GEMINI_API_KEY"]
+
     async def generate_clip(self, prompt: str) -> bytes:
         api_key = settings.GEMINI_API_KEY
         if not api_key:

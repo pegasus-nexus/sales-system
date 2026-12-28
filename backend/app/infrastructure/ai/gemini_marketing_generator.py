@@ -34,6 +34,9 @@ def parse_json_response(text: str) -> dict[str, Any]:
 
 
 class GeminiMarketingGenerator(MarketingContentGenerator):
+    def missing_config(self) -> list[str]:
+        return [] if settings.GEMINI_API_KEY else ["GEMINI_API_KEY"]
+
     async def generate_json(self, prompt: str) -> dict[str, Any]:
         api_key = settings.GEMINI_API_KEY
         if not api_key:

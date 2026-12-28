@@ -22,7 +22,11 @@ from app.domain.repositories.marketing_production_repository import (
     MediaStorage,
     VideoClipGenerator,
 )
-from app.domain.repositories.marketing_repository import MarketingGenerationError, MarketingRepository
+from app.domain.repositories.marketing_repository import (
+    MarketingGenerationError,
+    MarketingNotConfiguredError,
+    MarketingRepository,
+)
 
 logger = logging.getLogger(__name__)
 T = TypeVar("T")
@@ -152,7 +156,13 @@ class MarketingProductionService:
             "costo_estimado_usd": round(usados * settings.MARKETING_CLIP_COST_USD, 2),
             "costo_por_clip_usd": settings.MARKETING_CLIP_COST_USD,
             "modelo": self.generator.model_name,
+            "faltan_ia": self.generator.missing_config(),
+            "faltan_almacenamiento": self.storage.missing_config(),
         }
+
+    def _exigir_claves(self, *puertos: VideoClipGenerator | MediaStorage) -> None:
+        if faltan := [clave for p in puertos for clave in p.missing_config()]:
+            raise MarketingNotConfiguredError(faltan)
 
     async def _reserve(self, cantidad: int) -> str:
         """Reserva cupo atómicamente ANTES de gastar. Devuelve el día reservado."""
@@ -200,6 +210,7 @@ class MarketingProductionService:
         video = await self._video(video_id)
         if not video.paquete_flow:
             raise MarketingConflictError("Primero genera los prompts del video.")
+        self._exigir_claves(self.generator, self.storage)
         clips = await self.clips.list_clips(video_id, self.scope)
         if not clips:
             clips = await self.clips.replace_clips(video_id, self.scope, build_timeline(video))
@@ -225,6 +236,7 @@ class MarketingProductionService:
         clip = await self._clip(video_id, clip_id)
         if clip.tipo != "IA":
             raise MarketingConflictError("Las grabaciones de pantalla se suben, no se generan.")
+        self._exigir_claves(self.generator, self.storage)
         prompt = (prompt or "").strip() or clip.prompt
         fecha = await self._reserve(1)
         try:
@@ -287,6 +299,7 @@ class MarketingProductionService:
             clip = await self._clip(video_id, clip_id)
             if clip.estado == "GENERANDO":
                 raise MarketingConflictError("Ese clip se está generando.")
+            self._exigir_claves(self.storage)
             previo = clip.estado
             intento = await self._claim(
                 video_id, clip_id, (previo,), {}, "Ese clip está ocupado; vuelve a intentarlo."
@@ -330,6 +343,7 @@ class MarketingProductionService:
             raise MarketingConflictError(
                 f"Faltan segmentos: {', '.join(map(str, faltan))}. Genéralos, súbelos u omítelos."
             )
+        self._exigir_claves(self.storage)
         video.final_url = self.storage.build_concat_url([c.public_id for c in clips if c.public_id])
         video.final_generado_at = datetime.now(UTC)
         if video.estado in ("GUION_LISTO", "FLOW_LISTO"):

@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 from app.core.config import BUSINESS_TIMEZONE, settings
 from app.domain.models.marketing import PLATFORM_SCOPE
 from app.domain.repositories.marketing_production_repository import ClipRepository, MarketingLimitError
-from app.domain.repositories.marketing_repository import MarketingContentGenerator
+from app.domain.repositories.marketing_repository import MarketingContentGenerator, MarketingNotConfiguredError
 
 USO_TEXTO = "texto"
 
@@ -18,7 +18,12 @@ class QuotaContentGenerator(MarketingContentGenerator):
         self.inner = inner
         self.clips = clips
 
+    def missing_config(self) -> list[str]:
+        return self.inner.missing_config()
+
     async def generate_json(self, prompt: str) -> dict[str, Any]:
+        if faltan := self.missing_config():
+            raise MarketingNotConfiguredError(faltan)
         fecha = datetime.now(ZoneInfo(BUSINESS_TIMEZONE)).strftime("%Y-%m-%d")
         limite = settings.MARKETING_MAX_TEXTS_PER_DAY
         if not await self.clips.reserve_quota(PLATFORM_SCOPE, fecha, USO_TEXTO, 1, limite):

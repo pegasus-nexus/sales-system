@@ -113,6 +113,9 @@ export interface MarketingUso {
     costo_estimado_usd: number;
     costo_por_clip_usd: number;
     modelo: string;
+    /** Variables que faltan en el servidor (vacío = activado). */
+    faltan_ia: string[];
+    faltan_almacenamiento: string[];
 }
 
 export const getMarketingUso = () => client<MarketingUso>('/marketing/uso');

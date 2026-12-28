@@ -52,6 +52,10 @@ class VideoClipGenerator(ABC):
 
     model_name: str = ""
 
+    def missing_config(self) -> list[str]:
+        """Variables de entorno que faltan para poder usarlo (vacío = listo)."""
+        return []
+
     @abstractmethod
     async def generate_clip(self, prompt: str) -> bytes:
         """Devuelve el MP4 generado."""
@@ -65,6 +69,10 @@ class StoredMedia:
 
 class MediaStorage(ABC):
     """Puerto hacia el almacenamiento de video (CDN)."""
+
+    def missing_config(self) -> list[str]:
+        """Variables de entorno que faltan para poder usarlo (vacío = listo)."""
+        return []
 
     @abstractmethod
     async def upload_video(self, data: bytes | BinaryIO, public_id: str) -> StoredMedia: ...

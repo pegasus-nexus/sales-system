@@ -13,7 +13,7 @@ from app.application.services.marketing_text_quota import QuotaContentGenerator
 from app.domain.models.marketing import MarketingBrand, MarketingVideo
 from app.domain.repositories.marketing_production_repository import MarketingConflictError, MarketingLimitError
 from app.domain.models.user import User, UserRole
-from app.domain.repositories.marketing_repository import MarketingGenerationError
+from app.domain.repositories.marketing_repository import MarketingGenerationError, MarketingNotConfiguredError
 from app.domain.schemas.marketing import (
     CambiarEstadoRequest,
     GenerarGuionRequest,
@@ -57,6 +57,8 @@ async def _run(coro):
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     except MarketingLimitError as exc:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, str(exc)) from exc
+    except MarketingNotConfiguredError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     except MarketingGenerationError as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
 

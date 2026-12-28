@@ -14,7 +14,7 @@ from app.domain.repositories.marketing_production_repository import (
     MarketingConflictError,
     MarketingLimitError,
 )
-from app.domain.repositories.marketing_repository import MarketingGenerationError
+from app.domain.repositories.marketing_repository import MarketingGenerationError, MarketingNotConfiguredError
 from app.domain.schemas.marketing import MongoId, OmitirClipRequest, RegenerarClipRequest
 from app.infrastructure.ai.gemini_omni_video_generator import GeminiOmniVideoGenerator
 from app.infrastructure.auth import require_roles
@@ -62,6 +62,8 @@ async def run(coro):
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     except MarketingLimitError as exc:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, str(exc)) from exc
+    except MarketingNotConfiguredError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     except MarketingGenerationError as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
 
