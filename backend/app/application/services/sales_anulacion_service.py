@@ -146,6 +146,11 @@ class SalesAnulacionService:
 
                     sucursal_id = sale.sucursal_id
 
+                    # ── 0. Revertir la deuda de crédito (rechaza si ya tiene abonos) ──
+                    # Se busca por venta: el pago CREDITO no se guarda en sale.pagos.
+                    from app.application.services.credito_service import CreditoService
+                    await CreditoService.revertir_deuda_por_anulacion(sale, current_user, motivo, session=session)
+
                     # ── 1. Revertir stock (siempre, por almacén específico del ítem) ──
                     for item in sale.items:
                         product = await Product.get(item.producto_id, session=session)
@@ -191,44 +196,6 @@ class SalesAnulacionService:
                                     notas=f"Anulación de Venta #{str(sale.id)[-6:]} — Motivo: {motivo}",
                                     referencia_id=str(sale.id)
                                 ).create(session=session)
-
-                    # ── 1.5 Revertir deuda de crédito ──
-                    has_credit_payment = any(p.metodo == "CREDITO" for p in sale.pagos)
-                    if has_credit_payment:
-                        from app.domain.models.credito import (
-                            CuentaCredito,
-                            Deuda,
-                            EstadoDeuda,
-                            TransaccionCredito,
-                        )
-                        deuda = await Deuda.find_one(Deuda.sale_id == str(sale.id), session=session)
-                        if deuda and deuda.estado != EstadoDeuda.ANULADA:
-                            cuenta = await CuentaCredito.get(deuda.cuenta_id, session=session)
-                            if cuenta:
-                                from decimal import Decimal
-                                nuevo_saldo = max(Decimal("0"), Decimal(str(cuenta.saldo_total)) - Decimal(str(deuda.saldo_pendiente)))
-                                cuenta.saldo_total = DecimalMoney(str(nuevo_saldo))
-                                cuenta.updated_at = datetime.now(UTC)
-                                await cuenta.save(session=session)
-
-                            transaccion = TransaccionCredito(
-                                tenant_id=sale.tenant_id,
-                                sucursal_id=sale.sucursal_id,
-                                cuenta_id=deuda.cuenta_id,
-                                cliente_id=deuda.cliente_id,
-                                tipo="ABONO",
-                                monto=deuda.saldo_pendiente,
-                                sale_id=str(sale.id),
-                                cajero_id=str(current_user.id),
-                                cajero_nombre=current_user.full_name or current_user.username,
-                                notas=f"Reverso por Anulación de Venta #{str(sale.id)[-6:].upper()} — Motivo: {motivo}"
-                            )
-                            await transaccion.insert(session=session)
-
-                            deuda.saldo_pendiente = DecimalMoney("0")
-                            deuda.estado = EstadoDeuda.ANULADA
-                            deuda.updated_at = datetime.now(UTC)
-                            await deuda.save(session=session)
 
                     if sale.cliente_id:
                         from beanie.operators import Inc

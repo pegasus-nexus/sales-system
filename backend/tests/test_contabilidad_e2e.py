@@ -6,7 +6,7 @@ de clientes. También verifica el modo estricto: si el periodo está cerrado,
 la venta NO se registra (ni stock, ni caja, ni venta).
 """
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -14,6 +14,7 @@ from bson import ObjectId
 from fastapi import HTTPException
 
 from app.application.services.contabilidad.fabrica import plan_cuentas_service
+from app.application.services.contabilidad_reportes_service import ContabilidadReportesService
 from app.application.services.credito_service import CreditoService
 from app.application.services.sales_service import SalesService
 from app.domain.models.caja import CajaMovimiento, CajaSesion, EstadoSesion
@@ -26,7 +27,7 @@ from app.domain.models.contabilidad import (
     MayorMovimiento,
     SecuenciaContable,
 )
-from app.domain.models.credito import CuentaCredito, Deuda, TransaccionCredito
+from app.domain.models.credito import CuentaCredito, Deuda, EstadoDeuda, TransaccionCredito
 from app.domain.models.inventario import Inventario, InventoryLog
 from app.domain.models.product import Product
 from app.domain.models.sale import Sale
@@ -177,3 +178,67 @@ async def test_cajero_no_anula_abono_de_otro_cajero(escenario):
         await CreditoService.anular_abono(str(trans.id), user, motivo="Cuenta cruzada", cuenta_id=str(ObjectId()))
     assert exc.value.status_code == 404
 
+
+async def _cobros_creditos(tenant: str) -> float:
+    ahora = datetime.now(UTC)
+    flujo = await ContabilidadReportesService.get_flujo_efectivo(
+        tenant, ahora - timedelta(hours=1), ahora + timedelta(hours=1)
+    )
+    return flujo["operativas"]["cobros_creditos"]
+
+
+async def test_anular_venta_a_credito_cancela_deuda_y_cxc(escenario):
+    t, user = escenario["tenant"], escenario["user"]
+    pagos = (("EFECTIVO", 10.0), ("CREDITO", 40.0))
+    sale = await SalesService.create_sale(_venta(escenario, pagos=pagos, cliente=True), user)
+
+    await SalesService.anular_sale(str(sale.id), user, motivo="DEVOLUCION_CLIENTE", notas="test")
+
+    assert await _saldos(t) == {}
+    deuda = await Deuda.find_one({"tenant_id": t})
+    cuenta = await CuentaCredito.find_one({"tenant_id": t})
+    assert deuda.estado == EstadoDeuda.ANULADA
+    assert D(str(deuda.saldo_pendiente)) == 0 and D(str(cuenta.saldo_total)) == 0
+    assert (await Inventario.find_one({"tenant_id": t})).cantidad == 50
+    # El reverso no es dinero cobrado, ni se puede anular como si fuera un abono.
+    assert await _cobros_creditos(t) == 0
+    reverso = await TransaccionCredito.find_one({"tenant_id": t, "tipo": "ABONO"})
+    with pytest.raises(HTTPException) as exc:
+        await CreditoService.anular_abono(str(reverso.id), user)
+    assert exc.value.status_code == 400
+    assert await _saldos(t) == {}
+
+
+async def test_venta_a_credito_con_abono_exige_anular_antes_el_abono(escenario):
+    t, user = escenario["tenant"], escenario["user"]
+    sale = await SalesService.create_sale(_venta(escenario, pagos=(("CREDITO", 50.0),), cliente=True), user)
+    cuenta = await CuentaCredito.find_one({"tenant_id": t})
+    await CreditoService.registrar_abono(
+        str(cuenta.id), AbonoRequestIn(pagos=[{"metodo": "EFECTIVO", "monto": 15}]), user
+    )
+    antes = await _saldos(t)
+    assert await _cobros_creditos(t) == 15
+
+    with pytest.raises(HTTPException) as exc:
+        await SalesService.anular_sale(str(sale.id), user, motivo="DEVOLUCION_CLIENTE", notas="test")
+    assert exc.value.status_code == 400 and "15.00" in exc.value.detail
+    assert await _saldos(t) == antes
+    assert not (await Sale.get(sale.id)).anulada
+    assert (await Inventario.find_one({"tenant_id": t})).cantidad == 48
+
+    abono = await TransaccionCredito.find_one({"tenant_id": t, "tipo": "ABONO"})
+    await CreditoService.anular_abono(str(abono.id), user)
+    await SalesService.anular_sale(str(sale.id), user, motivo="DEVOLUCION_CLIENTE", notas="test")
+    assert await _saldos(t) == {}
+
+
+async def test_corregir_cobro_de_venta_a_credito_deja_solo_el_pago_real(escenario):
+    t, user = escenario["tenant"], escenario["user"]
+    sale = await SalesService.create_sale(_venta(escenario, pagos=(("CREDITO", 50.0),), cliente=True), user)
+
+    await SalesService.anular_sale(
+        str(sale.id), user, motivo="ERROR_COBRO", notas="test", metodo_pago_correcto="EFECTIVO"
+    )
+
+    assert await _saldos(t) == {"1.1.1": D("50.00"), "4.1": D("-50.00"), "5.1": D("20.00"), "1.1.3": D("-20.00")}
+    assert D(str((await CuentaCredito.find_one({"tenant_id": t})).saldo_total)) == 0
