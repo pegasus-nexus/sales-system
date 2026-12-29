@@ -72,7 +72,8 @@ async def get_creditos_resumen(
         TransaccionCredito.created_at >= today_start,
     ).to_list()
 
-    total_abonado_hoy = sum(float(str(t.monto or 0)) for t in transacciones_hoy)
+    # Un ABONO con sale_id es el reverso de una venta anulada, no dinero cobrado
+    total_abonado_hoy = sum(float(str(t.monto or 0)) for t in transacciones_hoy if not t.sale_id)
 
     return {
         "total_cartera_por_cobrar": float(total_cartera),

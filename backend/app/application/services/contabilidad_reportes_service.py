@@ -198,7 +198,13 @@ class ContabilidadReportesService:
 
         creditos = await TransaccionCredito.find(
             _con_sucursal(
-                {"tenant_id": tenant_id, "created_at": rango, "tipo": "ABONO", "anulada": {"$ne": True}},
+                {
+                    "tenant_id": tenant_id,
+                    "created_at": rango,
+                    "tipo": "ABONO",
+                    "anulada": {"$ne": True},
+                    "sale_id": None,  # excluye reversos de ventas anuladas: no son cobros
+                },
                 sucursal_id,
             )
         ).to_list()

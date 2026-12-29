@@ -167,6 +167,13 @@ class VentasErrors:
     def producto_no_encontrado(producto_id: str) -> str:
         return f"El producto con ID '{producto_id}' no existe en el catálogo de este negocio."
 
+    @staticmethod
+    def venta_con_abonos(abonado) -> str:
+        return (
+            f"No se puede anular: el cliente ya abonó Bs. {abonado:.2f} a esta venta a crédito. "
+            "Primero anula el abono desde Créditos y vuelve a intentarlo."
+        )
+
     VENTA_YA_ANULADA       = "Esta venta ya fue anulada anteriormente y no puede modificarse."
     VENTA_NO_ENCONTRADA    = "No se encontró la venta. Es posible que haya sido eliminada."
     SIN_PERMISO_ANULAR     = "Solo podés anular ventas de tu propia sucursal."

@@ -114,7 +114,7 @@ FLOW_SCHEMA = """{
 
 
 def build_flow_prompt(brand: MarketingBrand, guion: dict) -> str:
-    return f"""Eres Vera, productora de video de Pegasus Nexus. Convierte este guion en un paquete para pegar en Google Flow (modelo Veo, clips de ~8 s con audio).
+    return f"""Eres Vera, productora de video de Pegasus Nexus. Convierte este guion en prompts de video con IA (Gemini Omni / Google Flow: clips verticales de 8 s con audio nativo, generados por separado y unidos en orden).
 
 ESTILO DE MARCA: {brand.estilo_visual}
 
@@ -123,7 +123,7 @@ GUION (JSON):
 
 REGLAS:
 - Prompts en INGLÉS; diálogos y locución en ESPAÑOL latino, entre comillas, indicando quién habla.
-- Un clip por ~8 s; divide escenas largas en varios clips. Solo genera clips para escenas de tipo "IA".
+- Un clip por cada 8 s; divide escenas largas en varios clips. Cada prompt debe funcionar SOLO (se genera aislado): no digas "continúa", "igual que antes" ni hagas referencias a otros clips. Solo genera clips para escenas de tipo "IA".
 - Cada prompt: sujeto (repite literal la ficha del personaje), acción, lugar, plano y movimiento de cámara, luz, ambiente sonoro, diálogo. Termina con "Avoid: text, logos, watermarks, distorted hands".
 - Continuidad: define una vez el bloque de estilo y las fichas de personaje y repítelas en cada prompt.
 - NUNCA pidas mostrar la interfaz del software, logos ni texto legible: esas escenas (tipo "PANTALLA") van en "grabaciones" con instrucciones de qué grabar en el sistema.

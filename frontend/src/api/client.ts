@@ -88,7 +88,9 @@ export async function client<T>(
     endpoint: string,
     { body, ...customConfig }: ClientConfig = {}
 ): Promise<T> {
-    const headers: HeadersInit = { 'Content-Type': 'application/json' };
+    const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
+    // Con FormData el navegador pone el Content-Type (multipart con boundary).
+    const headers: Record<string, string> = isFormData ? {} : { 'Content-Type': 'application/json' };
 
     const token = useAuthStore.getState().token;
     if (token) {
@@ -102,7 +104,7 @@ export async function client<T>(
     };
 
     if (body) {
-        config.body = JSON.stringify(body);
+        config.body = isFormData ? (body as FormData) : JSON.stringify(body);
     }
 
     let response: Response;
