@@ -2,9 +2,11 @@ import asyncio
 import logging
 from datetime import UTC, datetime
 
+from bson import ObjectId
 from fastapi import HTTPException
 from pymongo import ReturnDocument
 
+from app.application.services.caja_access import SUCURSAL_DEFAULT, puede_acceder_sesion
 from app.domain.models.base import DecimalMoney
 from app.domain.models.caja import (
     CajaMovimiento,
@@ -19,7 +21,7 @@ from app.domain.models.sale import PagoItem, Sale
 from app.domain.models.user import User, UserRole
 from app.infrastructure.core.config import settings
 from app.infrastructure.db import get_client
-from app.utils.errors import VentasErrors
+from app.utils.errors import CajaErrors, VentasErrors
 
 logger = logging.getLogger("SalesAnulacionService")
 
@@ -31,6 +33,36 @@ class SalesAnulacionService:
             MongoSaleRepository,
         )
         return MongoSaleRepository()
+
+    @staticmethod
+    async def _resolver_caja_sesion(
+        caja_sesion_id: str,
+        current_user: User,
+        tenant_id: str,
+        sucursal_id: str | None,
+        session=None,
+    ) -> CajaSesion:
+        """Sesión de caja elegida explícitamente para la reversa.
+
+        Debe existir en el tenant, estar ABIERTA, pertenecer a la sucursal de
+        la venta y ser accesible para el usuario (`puede_acceder_sesion`).
+        Cualquier fallo -> 404 uniforme, sin revelar si la sesión existe.
+        """
+        if not ObjectId.is_valid(caja_sesion_id):
+            raise HTTPException(status_code=404, detail=CajaErrors.SESION_NO_ENCONTRADA)
+        caja_sesion = await CajaSesion.find_one(
+            CajaSesion.id == ObjectId(caja_sesion_id),
+            CajaSesion.tenant_id == tenant_id,
+            CajaSesion.estado == EstadoSesion.ABIERTA,
+            session=session,
+        )
+        if (
+            not caja_sesion
+            or (caja_sesion.sucursal_id or SUCURSAL_DEFAULT) != (sucursal_id or SUCURSAL_DEFAULT)
+            or not puede_acceder_sesion(current_user, caja_sesion)
+        ):
+            raise HTTPException(status_code=404, detail=CajaErrors.SESION_NO_ENCONTRADA)
+        return caja_sesion
 
     @staticmethod
     async def anular_sale(
@@ -93,6 +125,11 @@ class SalesAnulacionService:
 
                     sucursal_id = sale.sucursal_id
 
+                    # ── 0. Revertir la deuda de crédito (rechaza si ya tiene abonos) ──
+                    # Se busca por venta: el pago CREDITO no se guarda en sale.pagos.
+                    from app.application.services.credito_service import CreditoService
+                    await CreditoService.revertir_deuda_por_anulacion(sale, current_user, motivo, session=session)
+
                     # ── 1. Revertir stock (siempre, por almacén específico del ítem) ──
                     for item in sale.items:
                         product = await Product.get(item.producto_id, session=session)
@@ -139,44 +176,6 @@ class SalesAnulacionService:
                                     referencia_id=str(sale.id)
                                 ).create(session=session)
 
-                    # ── 1.5 Revertir deuda de crédito ──
-                    has_credit_payment = any(p.metodo == "CREDITO" for p in sale.pagos)
-                    if has_credit_payment:
-                        from app.domain.models.credito import (
-                            CuentaCredito,
-                            Deuda,
-                            EstadoDeuda,
-                            TransaccionCredito,
-                        )
-                        deuda = await Deuda.find_one(Deuda.sale_id == str(sale.id), session=session)
-                        if deuda and deuda.estado != EstadoDeuda.ANULADA:
-                            cuenta = await CuentaCredito.get(deuda.cuenta_id, session=session)
-                            if cuenta:
-                                from decimal import Decimal
-                                nuevo_saldo = max(Decimal("0"), Decimal(str(cuenta.saldo_total)) - Decimal(str(deuda.saldo_pendiente)))
-                                cuenta.saldo_total = DecimalMoney(str(nuevo_saldo))
-                                cuenta.updated_at = datetime.now(UTC)
-                                await cuenta.save(session=session)
-
-                            transaccion = TransaccionCredito(
-                                tenant_id=sale.tenant_id,
-                                sucursal_id=sale.sucursal_id,
-                                cuenta_id=deuda.cuenta_id,
-                                cliente_id=deuda.cliente_id,
-                                tipo="ABONO",
-                                monto=deuda.saldo_pendiente,
-                                sale_id=str(sale.id),
-                                cajero_id=str(current_user.id),
-                                cajero_nombre=current_user.full_name or current_user.username,
-                                notas=f"Reverso por Anulación de Venta #{str(sale.id)[-6:].upper()} — Motivo: {motivo}"
-                            )
-                            await transaccion.insert(session=session)
-
-                            deuda.saldo_pendiente = DecimalMoney("0")
-                            deuda.estado = EstadoDeuda.ANULADA
-                            deuda.updated_at = datetime.now(UTC)
-                            await deuda.save(session=session)
-
                     if sale.cliente_id:
                         from beanie.operators import Inc
                         from bson import ObjectId
@@ -190,9 +189,9 @@ class SalesAnulacionService:
                     # ── 2. Ajuste de caja según motivo ──
                     if afectar_caja:
                         if caja_sesion_id:
-                            caja_sesion = await CajaSesion.get(caja_sesion_id, session=session)
-                            if caja_sesion and caja_sesion.estado != EstadoSesion.ABIERTA:
-                                caja_sesion = None
+                            caja_sesion = await SalesAnulacionService._resolver_caja_sesion(
+                                caja_sesion_id, current_user, tenant_id, sucursal_id, session
+                            )
                         else:
                             caja_sesion = await CajaSesion.find_one(
                                 CajaSesion.tenant_id   == tenant_id,
