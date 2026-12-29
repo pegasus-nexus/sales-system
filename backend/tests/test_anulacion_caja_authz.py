@@ -7,6 +7,7 @@ from bson import ObjectId
 from fastapi import HTTPException
 
 from app.application.services import sales_anulacion_service as svc_mod
+from app.application.services.credito_service import CreditoService
 from app.application.services.sales_anulacion_service import SalesAnulacionService
 from app.domain.models.user import UserRole
 from app.utils.errors import CajaErrors
@@ -159,6 +160,8 @@ async def test_anular_sale_usa_resolver_y_no_crea_movimientos(monkeypatch):
     repo.get_by_id = AsyncMock(return_value=sale)
     monkeypatch.setattr(SalesAnulacionService, "_get_sale_repo", staticmethod(lambda: repo))
 
+    # La reversión de la deuda se prueba en test_anulacion_deuda_credito.
+    monkeypatch.setattr(CreditoService, "revertir_deuda_por_anulacion", AsyncMock(return_value=None))
     movimiento = MagicMock()
     monkeypatch.setattr(svc_mod, "CajaMovimiento", movimiento)
 
