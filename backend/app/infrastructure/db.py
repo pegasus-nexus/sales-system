@@ -87,7 +87,8 @@ class BeanieFixWrapper:
 
 _client = None
 
-async def init_db():
+async def init_db(crear_indices: bool = True):
+    """Conecta y registra los modelos. Con `crear_indices=False` no escribe nada en la base."""
     global _client
     kwargs = {}
     if "mongodb+srv" in settings.MONGODB_URL:
@@ -181,6 +182,8 @@ async def init_db():
         ],
         skip_indexes=True
     )
+    if not crear_indices:
+        return
     # Los índices únicos contables son garantías del libro: se crean siempre.
     from app.infrastructure.indices_contables import asegurar_indices_contables
     await asegurar_indices_contables()

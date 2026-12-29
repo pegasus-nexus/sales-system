@@ -1,6 +1,6 @@
 """Migración Fase 1 del módulo contable. Correr ANTES (o justo después) del deploy.
 
-    python run_script.py contabilidad_fase1            # dry-run: solo informa
+    python run_script.py contabilidad_fase1            # dry-run: solo lee e informa
     python run_script.py contabilidad_fase1 --apply    # aplica
 
 Qué hace:
@@ -23,7 +23,7 @@ import sys
 from app.application.services.contabilidad.fabrica import plan_cuentas_service
 from app.domain.models.contabilidad import AsientoContable, CuentaContable, MayorMovimiento
 from app.domain.models.tenant import Tenant
-from app.infrastructure.db import init_db
+from app.infrastructure.db import get_client, init_db
 from app.infrastructure.indices_contables import asegurar_indices_contables
 
 async def _duplicados() -> list[dict]:
@@ -36,9 +36,15 @@ async def _duplicados() -> list[dict]:
 
 
 async def main(aplicar: bool) -> int:
-    await init_db()
+    # Sin los índices del arranque: el dry-run no debe escribir nada y --apply
+    # crea los contables en el paso 2, después de resolver los duplicados.
+    await init_db(crear_indices=False)
     modo = "APLICAR" if aplicar else "DRY-RUN"
     print(f"== Contabilidad Fase 1 — {modo} ==")
+    # La URI puede venir de un .env que apunte a producción: mostrar el destino (sin credenciales).
+    await get_client().admin.command("ping")
+    servidores = ", ".join(sorted({host for host, _ in get_client().nodes}))
+    print(f"Base de datos: {CuentaContable.get_pymongo_collection().database.name} en {servidores}")
 
     # 1. Duplicados
     dups = await _duplicados()
