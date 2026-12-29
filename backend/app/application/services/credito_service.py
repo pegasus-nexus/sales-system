@@ -12,6 +12,7 @@ from app.domain.models.caja import CajaSesion, CajaMovimiento, EstadoSesion, Sub
 from app.domain.models.user import User
 from app.domain.models.base import DecimalMoney
 from app.schemas.credito import AbonoRequestIn
+from app.utils.errors import VentasErrors
 
 class CreditoService:
     @staticmethod
@@ -74,6 +75,54 @@ class CreditoService:
         )
         await transaccion.insert(session=session)
         
+        return deuda
+
+    @staticmethod
+    async def revertir_deuda_por_anulacion(sale: Sale, user: User, motivo: str, session=None) -> Optional[Deuda]:
+        """
+        Cancela la deuda originada por una venta que se está anulando.
+        Si el cliente ya abonó, rechaza la anulación: primero hay que anular el abono.
+        """
+        deuda = await Deuda.find_one({
+            "tenant_id": sale.tenant_id,
+            "sale_id": str(sale.id)
+        }, session=session)
+        if not deuda or deuda.estado == EstadoDeuda.ANULADA:
+            return None
+
+        pendiente = Decimal(str(deuda.saldo_pendiente))
+        abonado = Decimal(str(deuda.monto_original)) - pendiente
+        if abonado > Decimal("0"):
+            raise HTTPException(status_code=400, detail=VentasErrors.venta_con_abonos(abonado))
+
+        ahora = datetime.now(timezone.utc)
+        cuenta = await CuentaCredito.get(deuda.cuenta_id, session=session)
+        if cuenta:
+            nuevo_saldo = max(Decimal("0"), Decimal(str(cuenta.saldo_total)) - pendiente)
+            cuenta.saldo_total = DecimalMoney(str(nuevo_saldo))
+            if nuevo_saldo <= Decimal("0.01"):
+                cuenta.estado_cuenta = EstadoCuenta.AL_DIA
+            cuenta.updated_at = ahora
+            await cuenta.save(session=session)
+
+        # sale_id distingue este reverso de un abono real (ver anular_abono)
+        await TransaccionCredito(
+            tenant_id=sale.tenant_id,
+            sucursal_id=sale.sucursal_id,
+            cuenta_id=deuda.cuenta_id,
+            cliente_id=deuda.cliente_id,
+            tipo="ABONO",
+            monto=DecimalMoney(str(pendiente)),
+            sale_id=str(sale.id),
+            cajero_id=str(user.id),
+            cajero_nombre=user.full_name or user.username,
+            notas=f"Reverso por Anulación de Venta #{str(sale.id)[-6:].upper()} — Motivo: {motivo}"
+        ).insert(session=session)
+
+        deuda.saldo_pendiente = DecimalMoney("0")
+        deuda.estado = EstadoDeuda.ANULADA
+        deuda.updated_at = ahora
+        await deuda.save(session=session)
         return deuda
 
     @staticmethod
@@ -253,6 +302,9 @@ class CreditoService:
         if transaccion.tipo != "ABONO":
             raise HTTPException(status_code=400, detail="Solo se pueden anular transacciones de tipo ABONO.")
             
+        if transaccion.sale_id:
+            raise HTTPException(status_code=400, detail="Este movimiento es el reverso de una venta anulada, no un pago; no se puede anular.")
+
         if transaccion.anulada:
             raise HTTPException(status_code=400, detail="Esta transacción ya fue anulada previamente.")
             
