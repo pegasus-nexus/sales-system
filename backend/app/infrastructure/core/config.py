@@ -36,6 +36,13 @@ class Settings(BaseSettings):
     SENTRY_DSN: str = ""
     GEMINI_API_KEY: str = ""
     MARKETING_GEMINI_MODEL: str = ""  # vacío = gemini-pro-latest (Estudio de Marketing)
+    # Video con IA del Estudio de Marketing (misma GEMINI_API_KEY; requiere facturación activa)
+    MARKETING_VIDEO_MODEL: str = "gemini-omni-1.2-flash"
+    MARKETING_VIDEO_SECONDS: int = 8          # 3 a 15
+    MARKETING_VIDEO_RESOLUTION: str = "720p"  # 360p | 720p | 1080p
+    MARKETING_MAX_CLIPS_PER_DAY: int = 20     # tope de gasto diario (clips generados)
+    MARKETING_MAX_TEXTS_PER_DAY: int = 50     # tope diario de guiones + paquetes de prompts
+    MARKETING_CLIP_COST_USD: float = 0.56     # solo para mostrar el costo estimado
 
     # Business Timezone Config
     BUSINESS_TIMEZONE: str = "America/La_Paz"

@@ -42,7 +42,12 @@ from app.domain.models.cotizacion import Cotizacion
 from app.domain.models.service_monitor import ServiceHealthCheck, ServiceIncidentAlert, AdminPasswordSetupToken
 from app.domain.models.account_token import AccountToken
 from app.domain.models.whatsapp_template import WhatsAppTemplate
-from app.domain.models.marketing import MarketingBrand, MarketingVideo
+from app.domain.models.marketing import (
+    MarketingBrand,
+    MarketingClip,
+    MarketingUsage,
+    MarketingVideo,
+)
 from app.domain.models.whatsapp_log import WhatsAppLog
 from app.domain.models.momentos_taboada import (
     PremioMomentosTaboada,
@@ -153,6 +158,8 @@ async def init_db():
             WhatsAppTemplate,
             MarketingBrand,
             MarketingVideo,
+            MarketingClip,
+            MarketingUsage,
             WhatsAppLog,
             PremioMomentosTaboada,
             CanjeMomentosTaboada,
