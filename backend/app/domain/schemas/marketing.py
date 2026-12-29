@@ -1,7 +1,7 @@
 """Esquemas del Estudio de Marketing (entrada de API y salida validada de la IA)."""
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 
 
 # ---- Salida de la IA: guion ----
@@ -92,3 +92,15 @@ class MarcaUpdate(BaseModel):
     tono: str = Field(default="", max_length=2000)
     estilo_visual: str = Field(default="", max_length=2000)
     pilares: list[Annotated[str, StringConstraints(max_length=120)]] = Field(default_factory=list, max_length=12)
+
+
+# Mongo acepta el id en mayúsculas, pero clips, candados y carpetas usan el texto en minúsculas.
+MongoId = Annotated[str, AfterValidator(str.lower)]
+
+
+class RegenerarClipRequest(BaseModel):
+    prompt: str | None = Field(default=None, max_length=6000)
+
+
+class OmitirClipRequest(BaseModel):
+    omitido: bool

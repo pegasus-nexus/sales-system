@@ -30,9 +30,20 @@ class MarketingRepository(ABC):
 class MarketingContentGenerator(ABC):
     """Puerto hacia el modelo de IA que redacta guiones y prompts."""
 
+    def missing_config(self) -> list[str]:
+        """Variables de entorno que faltan para poder usarlo (vacío = listo)."""
+        return []
+
     @abstractmethod
     async def generate_json(self, prompt: str) -> dict[str, Any]:
         """Devuelve la respuesta del modelo ya parseada como JSON."""
+
+
+class MarketingNotConfiguredError(Exception):
+    """Faltan claves en el servidor: se avisa antes de gastar cupo."""
+
+    def __init__(self, faltan: list[str]):
+        super().__init__(f"El Estudio de Marketing aún no está activado. Falta configurar: {', '.join(faltan)}.")
 
 
 class MarketingGenerationError(Exception):

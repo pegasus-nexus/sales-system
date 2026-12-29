@@ -47,6 +47,7 @@ from app.api.v1.endpoints import (
     recipes,
     recordatorio,
     marketing,
+    marketing_produccion,
     reports,
     saas_staff,
     sales,
@@ -123,3 +124,4 @@ api_router.include_router(dashboard_matriz.router, prefix="/dashboard-matriz", t
 api_router.include_router(catalogo.router)
 api_router.include_router(system_monitor.router)
 api_router.include_router(marketing.router)
+api_router.include_router(marketing_produccion.router)

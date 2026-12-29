@@ -7,17 +7,23 @@ from app.application.services.marketing_service import (
     MarketingNotFoundError,
     MarketingService,
 )
+from app.api.v1.endpoints.marketing_produccion import get_production_service
+from app.application.services.marketing_production_service import MarketingProductionService
+from app.application.services.marketing_text_quota import QuotaContentGenerator
 from app.domain.models.marketing import MarketingBrand, MarketingVideo
+from app.domain.repositories.marketing_production_repository import MarketingConflictError, MarketingLimitError
 from app.domain.models.user import User, UserRole
-from app.domain.repositories.marketing_repository import MarketingGenerationError
+from app.domain.repositories.marketing_repository import MarketingGenerationError, MarketingNotConfiguredError
 from app.domain.schemas.marketing import (
     CambiarEstadoRequest,
     GenerarGuionRequest,
     MarcaUpdate,
+    MongoId,
 )
 from app.infrastructure.ai.gemini_marketing_generator import GeminiMarketingGenerator
 from app.infrastructure.auth import require_roles
 from app.infrastructure.core.rate_limit import limiter
+from app.infrastructure.repositories.mongo_marketing_clip_repository import MongoMarketingClipRepository
 from app.infrastructure.repositories.mongo_marketing_repository import (
     MongoMarketingRepository,
 )
@@ -28,7 +34,8 @@ SaasAdmin = Depends(require_roles([UserRole.SUPERADMIN, UserRole.SUPERADMIN_STAF
 
 
 def get_marketing_service() -> MarketingService:
-    return MarketingService(MongoMarketingRepository(), GeminiMarketingGenerator())
+    generador = QuotaContentGenerator(GeminiMarketingGenerator(), MongoMarketingClipRepository())
+    return MarketingService(MongoMarketingRepository(), generador)
 
 
 def _brand_out(brand: MarketingBrand) -> dict[str, Any]:
@@ -46,6 +53,12 @@ async def _run(coro):
         return await coro
     except MarketingNotFoundError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+    except MarketingConflictError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    except MarketingLimitError as exc:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, str(exc)) from exc
+    except MarketingNotConfiguredError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     except MarketingGenerationError as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
 
@@ -74,7 +87,7 @@ async def list_videos(
 
 
 @router.get("/videos/{video_id}")
-async def get_video(video_id: str, _: User = SaasAdmin, svc: MarketingService = Depends(get_marketing_service)):
+async def get_video(video_id: MongoId, _: User = SaasAdmin, svc: MarketingService = Depends(get_marketing_service)):
     return _video_out(await _run(svc.get_video(video_id)))
 
 
@@ -93,14 +106,19 @@ async def generar_guion(
 @limiter.limit("10/minute")
 async def generar_paquete_flow(
     request: Request,
-    video_id: str, _: User = SaasAdmin, svc: MarketingService = Depends(get_marketing_service)
+    video_id: MongoId,
+    _: User = SaasAdmin,
+    svc: MarketingService = Depends(get_marketing_service),
+    prod: MarketingProductionService = Depends(get_production_service),
 ):
-    return _video_out(await _run(svc.generate_flow_package(video_id)))
+    await _run(svc.get_video(video_id))
+    # Prompts nuevos = clips viejos inválidos, pero solo se descartan si Gemini responde bien.
+    return _video_out(await _run(prod.renew_prompts(video_id, lambda: svc.generate_flow_package(video_id))))
 
 
 @router.patch("/videos/{video_id}/estado")
 async def cambiar_estado(
-    video_id: str,
+    video_id: MongoId,
     body: CambiarEstadoRequest,
     _: User = SaasAdmin,
     svc: MarketingService = Depends(get_marketing_service),
@@ -110,6 +128,10 @@ async def cambiar_estado(
 
 @router.delete("/videos/{video_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def eliminar_video(
-    video_id: str, _: User = SaasAdmin, svc: MarketingService = Depends(get_marketing_service)
+    video_id: MongoId,
+    _: User = SaasAdmin,
+    svc: MarketingService = Depends(get_marketing_service),
+    prod: MarketingProductionService = Depends(get_production_service),
 ):
-    await _run(svc.delete_video(video_id))
+    await _run(svc.get_video(video_id))
+    await _run(prod.delete_video(video_id, lambda: svc.delete_video(video_id)))

@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Clapperboard, FileText, Loader2, Megaphone, Palette, Sparkles, Trash2, Wand2 } from 'lucide-react';
+import { Clapperboard, FileText, Film, Loader2, Megaphone, Palette, Sparkles, Trash2, Wand2 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
     deleteMarketingVideo,
     generateFlowPackage,
     generateScript,
     getMarketingBrand,
+    getMarketingUso,
     listMarketingVideos,
     setVideoEstado,
     type EstadoVideo,
@@ -15,6 +16,7 @@ import {
 import GuionView from '../components/marketing/GuionView';
 import FlowPackageView from '../components/marketing/FlowPackageView';
 import BrandEditor from '../components/marketing/BrandEditor';
+import ProductionView from '../components/marketing/ProductionView';
 
 const ESTADOS: { value: EstadoVideo; label: string; cls: string }[] = [
     { value: 'GUION_LISTO', label: 'Guion listo', cls: 'bg-slate-100 text-slate-700' },
@@ -26,7 +28,7 @@ const ESTADOS: { value: EstadoVideo; label: string; cls: string }[] = [
 const estadoInfo = (e: EstadoVideo) => ESTADOS.find((x) => x.value === e) ?? ESTADOS[0];
 
 type MainTab = 'videos' | 'marca';
-type DetailTab = 'guion' | 'flow';
+type DetailTab = 'guion' | 'flow' | 'produccion';
 
 export default function MarketingStudioPage() {
     const queryClient = useQueryClient();
@@ -38,6 +40,10 @@ export default function MarketingStudioPage() {
 
     const { data: videos = [], isLoading } = useQuery({ queryKey: ['marketing-videos'], queryFn: listMarketingVideos });
     const { data: brand } = useQuery({ queryKey: ['marketing-brand'], queryFn: getMarketingBrand });
+
+    const { data: uso } = useQuery({ queryKey: ['marketing-uso'], queryFn: getMarketingUso });
+    const sinIA = !!uso?.faltan_ia?.length;
+    const faltan = [...(uso?.faltan_ia ?? []), ...(uso?.faltan_almacenamiento ?? [])];
 
     const selected = videos.find((v) => v.id === selectedId) ?? videos[0] ?? null;
 
@@ -63,6 +69,7 @@ export default function MarketingStudioPage() {
         mutationFn: (id: string) => generateFlowPackage(id),
         onSuccess: (video) => {
             upsert(video);
+            queryClient.invalidateQueries({ queryKey: ['marketing-clips', video.id] });
             setDetailTab('flow');
             toast.success('Prompts para Flow listos');
         },
@@ -91,7 +98,7 @@ export default function MarketingStudioPage() {
                     </div>
                     <div>
                         <h1 className="text-2xl font-bold text-slate-900">Estudio de Marketing</h1>
-                        <p className="text-sm text-slate-500">Videos diarios de Pegasus Nexus: guion con IA → prompts para Google Flow</p>
+                        <p className="text-sm text-slate-500">Videos diarios de Pegasus Nexus: guion → prompts → video final con IA</p>
                     </div>
                 </div>
                 <div className="flex rounded-xl bg-slate-100 p-1">
@@ -108,6 +115,13 @@ export default function MarketingStudioPage() {
                     ))}
                 </div>
             </header>
+
+            {faltan.length > 0 && (
+                <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+                    <p className="font-bold">Falta activar {sinIA ? 'la generación con IA' : 'el guardado de videos'}</p>
+                    <p className="mt-1 break-words">Agrega en Render: <b>{faltan.join(', ')}</b>. Mientras tanto puedes ver los videos y editar la marca.</p>
+                </div>
+            )}
 
             {mainTab === 'marca' ? (
                 <BrandEditor />
@@ -133,7 +147,7 @@ export default function MarketingStudioPage() {
                             </select>
                             <button
                                 onClick={() => scriptMut.mutate()}
-                                disabled={scriptMut.isPending}
+                                disabled={sinIA || scriptMut.isPending}
                                 className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-fuchsia-600 to-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:opacity-95 disabled:opacity-60"
                             >
                                 {scriptMut.isPending ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
@@ -151,7 +165,7 @@ export default function MarketingStudioPage() {
                                 return (
                                     <button
                                         key={v.id}
-                                        onClick={() => { setSelectedId(v.id); setDetailTab(v.paquete_flow ? 'flow' : 'guion'); }}
+                                        onClick={() => { setSelectedId(v.id); setDetailTab(v.final_url ? 'produccion' : v.paquete_flow ? 'flow' : 'guion'); }}
                                         className={`w-full rounded-xl border p-3 text-left transition-colors ${
                                             v.id === selected?.id ? 'border-indigo-300 bg-indigo-50' : 'border-slate-200 bg-white hover:bg-slate-50'
                                         }`}
@@ -197,8 +211,8 @@ export default function MarketingStudioPage() {
                                 </div>
 
                                 <div className="flex items-center justify-between gap-3 border-b border-slate-200">
-                                    <div className="flex gap-1">
-                                        {([['guion', 'Guion', FileText], ['flow', 'Prompts Flow', Clapperboard]] as const).map(([key, label, Icon]) => (
+                                    <div className="flex gap-1 overflow-x-auto">
+                                        {([['guion', 'Guion', FileText], ['flow', 'Prompts', Clapperboard], ['produccion', 'Producción', Film]] as const).map(([key, label, Icon]) => (
                                             <button
                                                 key={key}
                                                 onClick={() => setDetailTab(key)}
@@ -212,7 +226,7 @@ export default function MarketingStudioPage() {
                                     </div>
                                     <button
                                         onClick={() => flowMut.mutate(selected.id)}
-                                        disabled={flowMut.isPending}
+                                        disabled={sinIA || flowMut.isPending}
                                         className="mb-1.5 inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-700 disabled:opacity-60"
                                     >
                                         {flowMut.isPending ? <Loader2 size={14} className="animate-spin" /> : <Clapperboard size={14} />}
@@ -226,6 +240,7 @@ export default function MarketingStudioPage() {
                                         ? <FlowPackageView paquete={selected.paquete_flow} />
                                         : <p className="text-center text-sm text-slate-400 py-12">Genera los prompts para Flow con el botón de arriba.</p>
                                 )}
+                                {detailTab === 'produccion' && <ProductionView video={selected} onVideoUpdated={upsert} />}
                             </div>
                         )}
                     </main>

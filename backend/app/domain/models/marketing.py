@@ -51,6 +51,8 @@ class MarketingVideo(Document):
     estado: str = "GUION_LISTO"
     guion: dict[str, Any]
     paquete_flow: dict[str, Any] | None = None
+    final_url: str | None = None
+    final_generado_at: datetime | None = None
     created_by: str | None = None
     created_at: datetime = Field(default_factory=_now)
     updated_at: datetime = Field(default_factory=_now)
@@ -58,3 +60,47 @@ class MarketingVideo(Document):
     class Settings:
         name = "marketing_videos"
         indexes = [IndexModel([("tenant_id", ASCENDING), ("created_at", DESCENDING)])]
+
+
+ESTADOS_CLIP = ("PENDIENTE", "GENERANDO", "LISTO", "ERROR", "OMITIDO")
+
+
+class MarketingClip(Document):
+    """Un segmento del video final: clip generado con IA o grabación de pantalla subida."""
+
+    tenant_id: str = PLATFORM_SCOPE
+    video_id: str
+    orden: int
+    escena: int
+    tipo: str = "IA"  # IA | PANTALLA
+    prompt: str = ""
+    que_grabar: str = ""
+    estado: str = "PENDIENTE"
+    public_id: str | None = None
+    url: str | None = None
+    error: str | None = None
+    intentos: int = 0
+    started_at: datetime | None = None
+    updated_at: datetime = Field(default_factory=_now)
+
+    class Settings:
+        name = "marketing_clips"
+        indexes = [IndexModel([("tenant_id", ASCENDING), ("video_id", ASCENDING), ("orden", ASCENDING)])]
+
+
+class MarketingUsage(Document):
+    """Registro de cada generación de video con IA: sirve para topes de gasto y auditoría."""
+
+    tenant_id: str = PLATFORM_SCOPE
+    fecha: str  # día en la zona horaria del negocio (AAAA-MM-DD)
+    tipo: str = "clip_video"
+    cantidad: int = 1
+    modelo: str = ""
+    video_id: str | None = None
+    clip_id: str | None = None
+    usuario: str | None = None
+    created_at: datetime = Field(default_factory=_now)
+
+    class Settings:
+        name = "marketing_usage"
+        indexes = [IndexModel([("tenant_id", ASCENDING), ("fecha", ASCENDING), ("tipo", ASCENDING)])]

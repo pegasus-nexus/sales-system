@@ -105,8 +105,13 @@ class MarketingService:
         except ValidationError as exc:
             raise MarketingGenerationError("El paquete Flow generado no tiene el formato esperado.") from exc
 
+        # Se relee: durante la llamada a la IA pudo cambiar o borrarse.
+        video = await self.get_video(video_id)
         video.paquete_flow = paquete.model_dump()
-        if video.estado == "GUION_LISTO":
+        # El video final era de los prompts anteriores: no debe publicarse por error.
+        video.final_url = None
+        video.final_generado_at = None
+        if video.estado in ("GUION_LISTO", "PRODUCIDO"):
             video.estado = "FLOW_LISTO"
         video.updated_at = datetime.now(UTC)
         return await self.repo.save_video(video)
