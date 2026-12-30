@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { X, Upload, Loader2, Sparkles, Image as ImageIcon } from 'lucide-react';
 import { toast } from 'sonner';
-import { uploadCatalogImage } from '../../api/catalogoApi';
+import { MAX_FEATURED_PRODUCTS, uploadCatalogImage } from '../../api/catalogoApi';
 import type { 
     CatalogoProducto, 
     CatalogoProductoCreate, 
@@ -14,6 +14,8 @@ interface Props {
     onSaved: () => void;
     productToEdit?: CatalogoProducto | null;
     currencySymbol?: string;
+    /** Productos destacados que ya tiene el catálogo */
+    featuredCount?: number;
 }
 
 export default function CatalogoProductModal({
@@ -21,7 +23,8 @@ export default function CatalogoProductModal({
     onClose,
     onSaved,
     productToEdit,
-    currencySymbol = 'Bs.'
+    currencySymbol = 'Bs.',
+    featuredCount = 0
 }: Props) {
     const [title, setTitle] = useState('');
     const [description, setDescription] = useState('');
@@ -55,6 +58,8 @@ export default function CatalogoProductModal({
     }, [productToEdit, isOpen]);
 
     if (!isOpen) return null;
+
+    const isFeaturedFull = featuredCount >= MAX_FEATURED_PRODUCTS && !productToEdit?.is_featured;
 
     const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
@@ -267,15 +272,21 @@ export default function CatalogoProductModal({
                             <input
                                 type="checkbox"
                                 checked={isFeatured}
+                                disabled={isFeaturedFull}
                                 onChange={(e) => setIsFeatured(e.target.checked)}
                                 className="w-4 h-4 rounded text-amber-500 focus:ring-amber-400"
                             />
                             <span className="flex items-center gap-1">
                                 <Sparkles size={12} className="text-amber-500" />
-                                Producto Destacado
+                                Destacar al inicio
                             </span>
                         </label>
                     </div>
+                    {isFeaturedFull && (
+                        <p className="text-[11px] text-slate-500">
+                            Ya tienes {MAX_FEATURED_PRODUCTS} productos destacados. Quita uno para destacar este.
+                        </p>
+                    )}
 
                     {/* Footer Buttons */}
                     <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-2">

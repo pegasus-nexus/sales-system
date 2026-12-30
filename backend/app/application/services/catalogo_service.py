@@ -39,6 +39,9 @@ FREE_MAX_PRODUCTS = 50
 FREE_MAX_IMAGE_MB = 5
 FREE_SLUG_CHANGE_DAYS = 30
 
+# Productos fijados al inicio del catálogo, en todos los planes
+MAX_FEATURED_PRODUCTS = 3
+
 SLUG_MIN_LENGTH = 3
 SLUG_MAX_LENGTH = 60
 
@@ -350,7 +353,7 @@ class CatalogoService:
                 detail="El catálogo solicitado no existe o no está activo."
             )
         products_raw = await self.producto_repo.list_by_tenant(tenant_id, only_available=True)
-        products = [CatalogoProductoOut(**p) for p in products_raw]
+        products = self._pin_featured([CatalogoProductoOut(**p) for p in products_raw])
 
         categories_set = {p.category for p in products if p.category}
         categories = sorted(list(categories_set))
@@ -365,7 +368,23 @@ class CatalogoService:
 
     async def list_products(self, tenant_id: str) -> List[CatalogoProductoOut]:
         raw = await self.producto_repo.list_by_tenant(tenant_id, only_available=False)
-        return [CatalogoProductoOut(**p) for p in raw]
+        # sorted es estable: dentro de cada grupo se mantiene el orden del repositorio
+        return sorted((CatalogoProductoOut(**p) for p in raw), key=lambda p: not p.is_featured)
+
+    @staticmethod
+    def _pin_featured(products: List[CatalogoProductoOut]) -> List[CatalogoProductoOut]:
+        """Fija los destacados al inicio. Si hay de más (previos al límite), el resto va como normal."""
+        pinned = [p for p in products if p.is_featured][:MAX_FEATURED_PRODUCTS]
+        pinned_ids = {p.id for p in pinned}
+        rest = [p for p in products if p.id not in pinned_ids]
+        return pinned + [p.model_copy(update={"is_featured": False}) for p in rest]
+
+    async def _ensure_can_feature(self, tenant_id: str) -> None:
+        if await self.producto_repo.count_featured(tenant_id) >= MAX_FEATURED_PRODUCTS:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Ya tienes {MAX_FEATURED_PRODUCTS} productos destacados. Quita uno para destacar este."
+            )
 
     async def list_all_catalogs(self) -> List[Dict[str, Any]]:
         """Resumen global de catálogos para el superadmin."""
@@ -408,6 +427,8 @@ class CatalogoService:
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"El plan gratuito permite un máximo de {FREE_MAX_PRODUCTS} productos. Elimina alguno o mejora tu plan para agregar más."
             )
+        if data.is_featured:
+            await self._ensure_can_feature(tenant_id)
         doc_data = data.model_dump()
         doc_data["tenant_id"] = tenant_id
         created = await self.producto_repo.create(doc_data)
@@ -415,6 +436,11 @@ class CatalogoService:
 
     async def update_product(self, tenant_id: str, product_id: str, data: CatalogoProductoUpdate) -> CatalogoProductoOut:
         updates = data.model_dump(exclude_unset=True)
+        if updates.get("is_featured"):
+            current = await self.producto_repo.get_by_id(product_id, tenant_id)
+            # Editar uno que ya está destacado no consume otro lugar
+            if current and not current.get("is_featured"):
+                await self._ensure_can_feature(tenant_id)
         updated = await self.producto_repo.update(product_id, tenant_id, updates)
         if not updated:
             raise HTTPException(status_code=404, detail="Producto no encontrado o no pertenece al negocio.")

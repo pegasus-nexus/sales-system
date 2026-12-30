@@ -59,6 +59,11 @@ class ICatalogoProductoRepository(ABC):
         pass
 
     @abstractmethod
+    async def count_featured(self, tenant_id: str) -> int:
+        """Cuenta los productos destacados no eliminados (incluye los pausados)."""
+        pass
+
+    @abstractmethod
     async def create(self, product_data: Dict[str, Any]) -> Dict[str, Any]:
         pass
 

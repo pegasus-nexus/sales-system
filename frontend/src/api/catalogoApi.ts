@@ -1,6 +1,9 @@
 import { client, BASE_URL } from './client';
 import { useAuthStore } from '../store/authStore';
 
+/** Máximo de productos fijados al inicio del catálogo (igual que en el backend). */
+export const MAX_FEATURED_PRODUCTS = 3;
+
 export interface CatalogoRegisterRequest {
     first_name: string;
     last_name: string;

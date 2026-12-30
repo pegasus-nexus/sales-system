@@ -17,11 +17,14 @@ import {
     Loader2, 
     Sparkles,
     Eye, 
-    EyeOff 
+    EyeOff,
+    Pin,
+    PinOff 
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getMe } from '../api/api';
 import { 
+    MAX_FEATURED_PRODUCTS,
     getMyCatalogConfig, 
     getMyCatalogProducts, 
     updateMyCatalogConfig, 
@@ -170,6 +173,25 @@ export default function CatalogoAdminPage() {
             );
         } catch {
             toast.error('Error al cambiar disponibilidad.');
+        }
+    };
+
+    const featuredCount = products.filter((p) => p.is_featured).length;
+
+    const handleToggleFeatured = async (product: CatalogoProducto) => {
+        if (!product.is_featured && featuredCount >= MAX_FEATURED_PRODUCTS) {
+            toast.info(`Ya tienes ${MAX_FEATURED_PRODUCTS} productos destacados. Quita uno para destacar este.`);
+            return;
+        }
+        try {
+            await updateCatalogProduct(product.id, { is_featured: !product.is_featured });
+            toast.success(
+                product.is_featured ? 'El producto ya no está destacado' : 'Producto fijado al inicio de tu catálogo'
+            );
+        } catch {
+            // El cliente HTTP ya muestra el motivo
+        } finally {
+            await queryClient.invalidateQueries({ queryKey: ['my-catalog-products'] });
         }
     };
 
@@ -365,6 +387,11 @@ export default function CatalogoAdminPage() {
                                 </button>
                             </div>
                         ) : (
+                            <>
+                            <p className="text-xs text-slate-500 flex items-center gap-1.5">
+                                <Pin size={13} className="text-amber-600 shrink-0" />
+                                Destacados: {featuredCount} de {MAX_FEATURED_PRODUCTS}. Salen primero en tu catálogo.
+                            </p>
                             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                                 {products.map((product) => (
                                     <div
@@ -395,6 +422,9 @@ export default function CatalogoAdminPage() {
                                             <div>
                                                 <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                                                     {product.category || 'General'}
+                                                    {product.is_featured && (
+                                                        <span className="ml-1.5 text-amber-600">· Destacado</span>
+                                                    )}
                                                 </span>
                                                 <h4 className="text-xs sm:text-sm font-bold text-gray-900 truncate">
                                                     {product.title}
@@ -423,6 +453,20 @@ export default function CatalogoAdminPage() {
                                                 <div className="flex items-center gap-1">
                                                     <button
                                                         type="button"
+                                                        onClick={() => handleToggleFeatured(product)}
+                                                        aria-pressed={product.is_featured}
+                                                        aria-label={product.is_featured ? 'Quitar de destacados' : 'Destacar al inicio'}
+                                                        className={`p-1.5 rounded-lg cursor-pointer ${
+                                                            product.is_featured
+                                                                ? 'text-amber-600 bg-amber-50 hover:bg-amber-100'
+                                                                : 'text-slate-500 hover:text-amber-600 hover:bg-slate-100'
+                                                        }`}
+                                                        title={product.is_featured ? 'Quitar de destacados' : 'Destacar al inicio'}
+                                                    >
+                                                        {product.is_featured ? <PinOff size={14} /> : <Pin size={14} />}
+                                                    </button>
+                                                    <button
+                                                        type="button"
                                                         onClick={() => {
                                                             setEditingProduct(product);
                                                             setIsProductModalOpen(true);
@@ -446,6 +490,7 @@ export default function CatalogoAdminPage() {
                                     </div>
                                 ))}
                             </div>
+                            </>
                         )}
                     </div>
                 )}
@@ -634,6 +679,7 @@ export default function CatalogoAdminPage() {
                 onClose={() => setIsProductModalOpen(false)}
                 onSaved={async () => { await queryClient.invalidateQueries({ queryKey: ['my-catalog-products'] }); await queryClient.refetchQueries({ queryKey: ['my-catalog-products'] }); }}
                 productToEdit={editingProduct}
+                featuredCount={featuredCount}
                 currencySymbol={config?.currency_symbol || 'Bs.'}
             />
         </div>
