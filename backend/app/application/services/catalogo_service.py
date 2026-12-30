@@ -28,8 +28,14 @@ from app.infrastructure.auth import (
     get_password_hash,
     ACCESS_TOKEN_EXPIRE_MINUTES,
 )
+from app.domain.models.tenant import PlanType
 from app.domain.models.user import UserRole
 from app.infrastructure.core.config import settings
+
+
+# Límites del plan gratuito. Los planes de pago no tienen estos topes.
+FREE_MAX_PRODUCTS = 50
+FREE_MAX_IMAGE_MB = 5
 
 
 def normalize_catalog_phone(phone: Optional[str]) -> str:
@@ -278,6 +284,13 @@ class CatalogoService:
                 detail="El catálogo solicitado no existe o no está activo."
             )
         tenant_id = config["tenant_id"]
+        tenant = await self.auth_repo.get_tenant(tenant_id)
+        if tenant and tenant.get("is_active") is False:
+            # Empresa archivada: mismo mensaje que un catálogo inexistente
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="El catálogo solicitado no existe o no está activo."
+            )
         products_raw = await self.producto_repo.list_by_tenant(tenant_id, only_available=True)
         products = [CatalogoProductoOut(**p) for p in products_raw]
 
@@ -296,7 +309,47 @@ class CatalogoService:
         raw = await self.producto_repo.list_by_tenant(tenant_id, only_available=False)
         return [CatalogoProductoOut(**p) for p in raw]
 
+    async def list_all_catalogs(self) -> List[Dict[str, Any]]:
+        """Resumen global de catálogos para el superadmin."""
+        result = []
+        for c in await self.config_repo.list_active():
+            created_at = c.get("created_at")
+            result.append({
+                "tenant_id": c["tenant_id"],
+                "business_name": c["business_name"],
+                "slug": c["slug"],
+                "whatsapp_number": c["whatsapp_number"],
+                "products_count": await self.producto_repo.count_by_tenant(c["tenant_id"]),
+                "logo_url": c["logo_url"],
+                "primary_color": c["primary_color"],
+                "is_active": c["is_active"],
+                "created_at": created_at.isoformat() if created_at else None,
+            })
+        return result
+
+    async def _is_free_plan(self, tenant_id: Optional[str]) -> bool:
+        tenant = await self.auth_repo.get_tenant(tenant_id) if tenant_id else None
+        return bool(tenant and tenant.get("plan") == PlanType.FREE)
+
+    async def validate_image_size(self, tenant_id: Optional[str], size_bytes: int) -> None:
+        """Rechaza imágenes que superan el tope del plan gratuito."""
+        if size_bytes <= FREE_MAX_IMAGE_MB * 1024 * 1024:
+            return
+        if await self._is_free_plan(tenant_id):
+            raise HTTPException(
+                status_code=413,
+                detail=f"La imagen supera el máximo de {FREE_MAX_IMAGE_MB} MB del plan gratuito. Usa una más liviana."
+            )
+
     async def create_product(self, tenant_id: str, data: CatalogoProductoCreate) -> CatalogoProductoOut:
+        if (
+            await self._is_free_plan(tenant_id)
+            and await self.producto_repo.count_by_tenant(tenant_id) >= FREE_MAX_PRODUCTS
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"El plan gratuito permite un máximo de {FREE_MAX_PRODUCTS} productos. Elimina alguno o mejora tu plan para agregar más."
+            )
         doc_data = data.model_dump()
         doc_data["tenant_id"] = tenant_id
         created = await self.producto_repo.create(doc_data)

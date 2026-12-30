@@ -189,7 +189,10 @@ export async function uploadCatalogImage(file: File): Promise<string> {
     });
 
     if (!response.ok) {
-        throw new Error('Error al subir la imagen a la nube.');
+        const body: { detail?: unknown } | null = await response.json().catch(() => null);
+        throw new Error(
+            response.status < 500 && typeof body?.detail === 'string' ? body.detail : 'Error al subir la imagen a la nube.'
+        );
     }
 
     const json = await response.json();

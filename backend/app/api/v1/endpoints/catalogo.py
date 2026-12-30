@@ -4,7 +4,6 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import HTMLResponse
 
 from app.application.services.catalogo_service import CatalogoService
-from app.domain.models.catalogo import CatalogoConfig, CatalogoProducto
 from app.domain.models.user import User, UserRole
 from app.domain.schemas.catalogo import (
     CatalogoAuthResponse,
@@ -230,6 +229,7 @@ async def delete_product(
 @router.get("/admin/all-catalogs")
 async def list_all_catalogs_admin(
     current_user: User = Depends(get_current_active_user),
+    service: CatalogoService = Depends(get_catalogo_service)
 ):
     """
     [SUPERADMIN] Lista todos los catálogos digitales creados por clientes, con enlace público y conteo de productos.
@@ -237,19 +237,4 @@ async def list_all_catalogs_admin(
     if current_user.role not in [UserRole.SUPERADMIN, UserRole.SUPERADMIN_STAFF]:
         raise HTTPException(status_code=403, detail="No autorizado para ver catálogos globales")
 
-    configs = await CatalogoConfig.find({"is_active": {"$ne": False}}).to_list()
-    result = []
-    for c in configs:
-        count = await CatalogoProducto.find({"tenant_id": c.tenant_id, "is_deleted": {"$ne": True}}).count()
-        result.append({
-            "tenant_id": c.tenant_id,
-            "business_name": c.business_name,
-            "slug": c.slug,
-            "whatsapp_number": c.whatsapp_number,
-            "products_count": count,
-            "logo_url": c.logo_url,
-            "primary_color": c.primary_color,
-            "is_active": c.is_active,
-            "created_at": c.created_at.isoformat() if c.created_at else None
-        })
-    return result
+    return await service.list_all_catalogs()

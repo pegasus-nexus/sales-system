@@ -65,8 +65,8 @@ export default function CatalogoProductModal({
             const url = await uploadCatalogImage(file);
             setImageUrl(url);
             toast.success('Foto subida con éxito');
-        } catch {
-            toast.error('Error al subir la imagen.');
+        } catch (err: unknown) {
+            toast.error(err instanceof Error ? err.message : 'Error al subir la imagen.');
         } finally {
             setIsUploading(false);
         }
@@ -87,7 +87,7 @@ export default function CatalogoProductModal({
             if (productToEdit) {
                 const updateData: CatalogoProductoUpdate = {
                     title: title.trim(),
-                    description: description.trim() || undefined,
+                    description: description.trim(),
                     price: numPrice,
                     category: category.trim() || 'General',
                     images: imageUrl ? [imageUrl] : [],
