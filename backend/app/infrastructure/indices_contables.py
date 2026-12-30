@@ -14,12 +14,13 @@ from app.domain.models.contabilidad import (
     ConfigContable,
     CuentaContable,
     MayorMovimiento,
+    RevisionContable,
     SecuenciaContable,
 )
 
 logger = logging.getLogger("contabilidad.indices")
 
-_MODELOS = (CuentaContable, AsientoContable, MayorMovimiento, SecuenciaContable, ConfigContable)
+_MODELOS = (CuentaContable, AsientoContable, MayorMovimiento, SecuenciaContable, ConfigContable, RevisionContable)
 
 
 def _a_index_model(spec) -> IndexModel:
@@ -40,3 +41,16 @@ async def asegurar_indices_contables() -> list[str]:
                 errores.append(f"{coleccion.name}.{nombre}: {e}")
                 logger.critical("No se pudo crear el índice contable %s.%s: %s", coleccion.name, nombre, e)
     return errores
+
+
+async def indices_unicos_faltantes() -> list[str]:
+    """Índices únicos que deberían existir y no están (sin ellos no hay garantía contra duplicados)."""
+    faltan: list[str] = []
+    for modelo in _MODELOS:
+        coleccion = modelo.get_pymongo_collection()
+        existentes = await coleccion.index_information()
+        for spec in modelo.Settings.indexes:
+            doc = _a_index_model(spec).document
+            if doc.get("unique") and not existentes.get(doc["name"], {}).get("unique"):
+                faltan.append(f"{coleccion.name}.{doc['name']}")
+    return faltan

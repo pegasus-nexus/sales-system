@@ -8,11 +8,14 @@ participar en la transacción (Unit of Work) de la operación de negocio.
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 
 from app.domain.models.contabilidad import (
     AsientoContable,
+    CobroQR,
     ConfigContable,
     CuentaContable,
+    EstadoCobroQR,
     MayorMovimiento,
     TipoDiario,
 )
@@ -128,9 +131,33 @@ class AsientoContableRepository(ABC):
 
     @abstractmethod
     async def cadena(
-        self, tenant_id: str, diario: TipoDiario, gestion: int, session=None
+        self, tenant_id: str, diario: TipoDiario, gestion: int, desde_numero: int, hasta_numero: int, limite: int
     ) -> list[AsientoContable]:
-        """Asientos de una secuencia ordenados por número (verificación de hash)."""
+        """Lote de una secuencia, por número, en (desde_numero, hasta_numero] (verificación de hash)."""
+
+    @abstractmethod
+    async def vigentes_por_referencia(
+        self, tenant_id: str, referencia_tipo: str, referencia_id: str | None = None, session=None
+    ) -> list[AsientoContable]:
+        """Asientos publicados y no revertidos de un documento (sin contraasientos)."""
+
+    @abstractmethod
+    async def contar_por_referencia(
+        self, tenant_id: str, referencia_tipo: str, referencia_id: str | None = None, session=None
+    ) -> int:
+        """Asientos originales de un documento, vigentes o revertidos (para numerar reintentos)."""
+
+    @abstractmethod
+    async def actualizar_cobro_qr(
+        self, tenant_id: str, asiento_id: str, cobro: CobroQR, estado_actual: EstadoCobroQR, session=None
+    ) -> bool:
+        """Cambia el seguimiento del cobro solo si sigue en `estado_actual` (evita doble confirmación)."""
+
+    @abstractmethod
+    async def listar_cobros_qr(
+        self, tenant_id: str, estado: EstadoCobroQR, sucursal_id: str | None, skip: int, limit: int
+    ) -> tuple[list[AsientoContable], int, Decimal]:
+        """(página, cantidad total, monto total) de cobros QR/transferencia en ese estado."""
 
     @abstractmethod
     async def totales_mayor(self, tenant_id: str, asiento_ids: list[str]) -> dict[str, tuple]:

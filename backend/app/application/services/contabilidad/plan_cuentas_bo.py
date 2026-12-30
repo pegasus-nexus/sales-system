@@ -15,7 +15,7 @@ from app.domain.models.contabilidad import (
     TipoCuenta as T,
 )
 
-VERSION_PLAN = "bo-pyme-comercial-2026.3"
+VERSION_PLAN = "bo-pyme-comercial-2026.4"
 
 # (codigo, nombre, tipo, naturaleza, es_detalle)
 _CUENTAS: list[tuple[str, str, T, N, bool]] = [
@@ -29,6 +29,7 @@ _CUENTAS: list[tuple[str, str, T, N, bool]] = [
     ("1.1.6", "Crédito fiscal IVA", T.ACTIVO, N.DEUDORA, True),
     ("1.1.7", "Anticipos a proveedores", T.ACTIVO, N.DEUDORA, True),
     ("1.1.8", "Mercadería en tránsito entre sucursales", T.ACTIVO, N.DEUDORA, True),
+    ("1.1.9", "Cobros QR y transferencias por confirmar", T.ACTIVO, N.DEUDORA, True),
     ("1.2", "Activo no corriente", T.ACTIVO, N.DEUDORA, False),
     ("1.2.1", "Propiedad, planta y equipo", T.ACTIVO, N.DEUDORA, True),
     ("1.2.2", "Depreciación acumulada", T.ACTIVO, N.ACREEDORA, True),
@@ -73,6 +74,10 @@ ROLES_POR_DEFECTO: dict[str, str] = {
     R.MERMAS_INVENTARIO.value: "5.5",
     R.INVENTARIO_EN_TRANSITO.value: "1.1.8",
     R.INGRESOS_DIFERIDOS.value: "2.1.4",
+    R.QR_POR_CONFIRMAR.value: "1.1.9",
+    R.DIFERENCIAS_CAJA.value: "5.6",
+    R.COMISIONES_FINANCIERAS.value: "5.4",
+    R.CAPITAL.value: "3.1",
 }
 
 

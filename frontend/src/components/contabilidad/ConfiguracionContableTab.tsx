@@ -14,7 +14,8 @@ import {
 
 const ROLES: { rol: RolContable; label: string; ayuda: string }[] = [
   { rol: 'CAJA_EFECTIVO', label: 'Caja (efectivo)', ayuda: 'Cobros y pagos en efectivo' },
-  { rol: 'BANCO_QR', label: 'Bancos y QR', ayuda: 'Cobros por QR y transferencia' },
+  { rol: 'BANCO_QR', label: 'Bancos', ayuda: 'QR ya confirmados, depósitos y pagos por banco' },
+  { rol: 'QR_POR_CONFIRMAR', label: 'QR por confirmar', ayuda: 'Cobros por QR y transferencia sin verificar' },
   { rol: 'TARJETAS_POR_COBRAR', label: 'Tarjetas por acreditar', ayuda: 'Cobros con tarjeta' },
   { rol: 'CXC_CLIENTES', label: 'Cuentas por cobrar', ayuda: 'Ventas a crédito' },
   { rol: 'INVENTARIO', label: 'Inventario', ayuda: 'Compras y salida por venta' },
@@ -23,6 +24,9 @@ const ROLES: { rol: RolContable; label: string; ayuda: string }[] = [
   { rol: 'COSTO_VENTAS', label: 'Costo de ventas', ayuda: 'Costo de la mercadería vendida' },
   { rol: 'GASTOS_CAJA', label: 'Gastos de caja', ayuda: 'Gastos que registra el cajero' },
   { rol: 'INGRESOS_CAJA_POR_CLASIFICAR', label: 'Ingresos de caja por clasificar', ayuda: 'Ingresos manuales; el contador los reclasifica' },
+  { rol: 'DIFERENCIAS_CAJA', label: 'Diferencias de caja', ayuda: 'Faltantes y sobrantes del arqueo o de un QR' },
+  { rol: 'COMISIONES_FINANCIERAS', label: 'Comisiones bancarias', ayuda: 'Comisión al acreditar tarjetas' },
+  { rol: 'CAPITAL', label: 'Capital', ayuda: 'Patrimonio inicial en la apertura' },
 ];
 
 const fmtFecha = (iso: string) =>

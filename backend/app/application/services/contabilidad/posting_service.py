@@ -24,11 +24,14 @@ from app.application.services.contabilidad.plan_cuentas_service import (
 from app.domain.models.contabilidad import (
     PREFIJO_DIARIO,
     AsientoContable,
+    CobroQR,
     ConfigContable,
     CuentaContable,
     EstadoAsiento,
+    EstadoCobroQR,
     LineaAsiento,
     MayorMovimiento,
+    RolContable,
     TipoDiario,
 )
 from app.domain.repositories.contabilidad_repository import (
@@ -37,6 +40,9 @@ from app.domain.repositories.contabilidad_repository import (
     SecuenciaContableRepository,
 )
 from app.utils.date_utils import utc_to_bolivia
+
+
+LOTE_CADENA = 500
 
 
 def _utc_ms(dt: datetime) -> datetime:
@@ -107,7 +113,21 @@ class PostingService:
             )
             for i, ln in enumerate(borrador.lineas)
         ]
-        return await self._registrar(tenant_id, borrador, fecha, lineas, usuario_id, usuario_nombre, session)
+        return await self._registrar(
+            tenant_id, borrador, fecha, lineas, usuario_id, usuario_nombre, session,
+            cobro_qr=self._cobro_por_confirmar(borrador, lineas),
+        )
+
+    @staticmethod
+    def _cobro_por_confirmar(borrador: AsientoBorrador, lineas: list[LineaAsiento]) -> CobroQR | None:
+        """Si el asiento cobra por QR/transferencia, deja anotado cuánto falta ver en el banco."""
+        cobradas = [
+            lineas[i] for i, ln in enumerate(borrador.lineas)
+            if ln.rol == RolContable.QR_POR_CONFIRMAR and ln.debe > 0
+        ]
+        if not cobradas:
+            return None
+        return CobroQR(monto=sum((ln.debe for ln in cobradas), Decimal("0.00")), cuenta_codigo=cobradas[0].cuenta_codigo)
 
     async def _registrar(
         self,
@@ -118,6 +138,7 @@ class PostingService:
         usuario_id: str | None,
         usuario_nombre: str | None,
         session,
+        cobro_qr: CobroQR | None = None,
     ) -> AsientoContable:
         """Numera, encadena el hash y escribe asiento + mayor (ya validado)."""
         gestion = gestion_de(fecha)
@@ -140,6 +161,7 @@ class PostingService:
             clave_idempotencia=borrador.clave_idempotencia,
             es_automatico=borrador.es_automatico,
             reversa_de_id=borrador.reversa_de_id,
+            cobro_qr=cobro_qr,
             creado_por_id=usuario_id,
             creado_por=usuario_nombre,
         )
@@ -253,38 +275,65 @@ class PostingService:
         )
         if not ok:
             raise ContabilidadError(f"El asiento {asiento.codigo or asiento.numero} ya fue revertido.")
+        await self._anular_cobro_qr(tenant_id, asiento, motivo, usuario_id, usuario_nombre, fecha, session)
         return reversa
+
+    async def _anular_cobro_qr(self, tenant_id, asiento, motivo, usuario_id, usuario_nombre, fecha, session) -> None:
+        """Al revertir un cobro ya confirmado también sale del banco; si no, "por confirmar" quedaría negativo."""
+        cobro = asiento.cobro_qr
+        if not cobro:
+            return
+        if cobro.estado == EstadoCobroQR.CONFIRMADO and cobro.asiento_confirmacion_id:
+            confirmacion = await self._asientos.por_id(tenant_id, cobro.asiento_confirmacion_id, session=session)
+            if confirmacion and confirmacion.estado == EstadoAsiento.PUBLICADO:
+                # La confirmación puede ser posterior a la fecha pedida para la reversa del origen.
+                posterior = fecha if fecha and _utc_ms(fecha) >= _utc_ms(confirmacion.fecha) else None
+                await self.revertir(
+                    tenant_id, confirmacion, motivo, usuario_id, usuario_nombre, fecha=posterior, session=session
+                )
+        await self._asientos.actualizar_cobro_qr(
+            tenant_id, str(asiento.id), cobro.model_copy(update={"estado": EstadoCobroQR.ANULADO}),
+            estado_actual=cobro.estado, session=session,
+        )
 
     # ── Verificación de integridad ──────────────────────────────────────────
     async def verificar_cadena(self, tenant_id: str, diario: TipoDiario, gestion: int) -> dict:
-        """Recorre la secuencia y detecta saltos, ediciones, borrados al final y mayor alterado."""
-        asientos = await self._asientos.cadena(tenant_id, diario, gestion)
+        """Recorre la secuencia y detecta saltos, ediciones, borrados al final y mayor alterado.
+
+        Lee por lotes: un año de ventas no cabe entero en la memoria del servidor.
+        El estado de la secuencia se lee primero y acota el recorrido, para que las
+        ventas que entran durante la revisión no parezcan un error.
+        """
         ultimo_numero, ultimo_hash = await self._secuencias.estado(tenant_id, diario, gestion)
-        mayor = await self._asientos.totales_mayor(tenant_id, [str(a.id) for a in asientos])
+        previo: str | None = None
+        revisados = 0
 
         def falla(error: str, numero: int | None) -> dict:
-            return {"ok": False, "asientos": len(asientos), "error": error, "numero": numero}
+            return {"ok": False, "asientos": revisados, "error": error, "numero": numero}
 
-        previo: str | None = None
-        esperado_numero = 1
-        for a in asientos:
-            if a.numero != esperado_numero:
-                return falla(f"Salto en la numeración: falta el N° {esperado_numero}.", a.numero)
-            if a.hash_previo != previo or calcular_hash(previo, a) != a.hash:
-                return falla("Hash inválido: el asiento fue alterado fuera del sistema.", a.numero)
-            if a.total_debe != a.total_haber:
-                return falla("Asiento descuadrado.", a.numero)
-            debe, haber, n = mayor.get(str(a.id), (Decimal("0"), Decimal("0"), 0))
-            if n != len(a.lineas) or debe != a.total_debe or haber != a.total_haber:
-                return falla("El libro mayor no coincide con el asiento (movimientos alterados).", a.numero)
-            previo = a.hash
-            esperado_numero += 1
-        if ultimo_numero != len(asientos) or ultimo_hash != previo:
+        while True:
+            lote = await self._asientos.cadena(tenant_id, diario, gestion, revisados, ultimo_numero, LOTE_CADENA)
+            if not lote:
+                break
+            mayor = await self._asientos.totales_mayor(tenant_id, [str(a.id) for a in lote])
+            for a in lote:
+                if a.numero != revisados + 1:
+                    return falla(f"Salto en la numeración: falta el N° {revisados + 1}.", a.numero)
+                if a.hash_previo != previo or calcular_hash(previo, a) != a.hash:
+                    return falla("Hash inválido: el asiento fue alterado fuera del sistema.", a.numero)
+                if a.total_debe != a.total_haber:
+                    return falla("Asiento descuadrado.", a.numero)
+                debe, haber, n = mayor.get(str(a.id), (Decimal("0"), Decimal("0"), 0))
+                if n != len(a.lineas) or debe != a.total_debe or haber != a.total_haber:
+                    return falla("El libro mayor no coincide con el asiento (movimientos alterados).", a.numero)
+                previo = a.hash
+                revisados += 1
+        if ultimo_numero != revisados or ultimo_hash != previo:
             return falla(
-                f"La secuencia registra {ultimo_numero} asientos y hay {len(asientos)}: faltan asientos.",
+                f"La secuencia registra {ultimo_numero} asientos y hay {revisados}: faltan asientos.",
                 None,
             )
-        return {"ok": True, "asientos": len(asientos), "error": None, "numero": None}
+        return {"ok": True, "asientos": revisados, "error": None, "numero": None}
 
     # ── Internos ────────────────────────────────────────────────────────────
     @staticmethod
@@ -294,6 +343,9 @@ class PostingService:
             raise ContabilidadError(
                 f"El periodo está cerrado hasta el {bloqueo}. No se pueden registrar asientos con fecha anterior."
             )
+
+    async def exigir_periodo_abierto(self, tenant_id: str, fecha: datetime, session=None) -> None:
+        self._validar_periodo(await self._plan.asegurar_plan(tenant_id, session=session), _utc_ms(fecha))
 
     async def _resolver_cuentas(
         self, tenant_id: str, config: ConfigContable, lineas: list[LineaBorrador], session

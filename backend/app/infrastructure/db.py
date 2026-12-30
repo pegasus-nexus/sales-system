@@ -41,6 +41,7 @@ from app.domain.models.contabilidad import (
     ConfigContable,
     CuentaContable,
     MayorMovimiento,
+    RevisionContable,
     SecuenciaContable,
 )
 from app.domain.models.lote import LoteInventario
@@ -159,6 +160,7 @@ async def init_db(crear_indices: bool = True):
             MayorMovimiento,
             SecuenciaContable,
             ConfigContable,
+            RevisionContable,
             LoteInventario,
             Cotizacion,
             ServiceHealthCheck,

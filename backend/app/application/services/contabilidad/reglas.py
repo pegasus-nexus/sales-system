@@ -15,12 +15,18 @@ from app.application.services.contabilidad.borrador import (
 )
 from app.domain.models.contabilidad import RolContable as R, TipoDiario
 
+# Dinero que ENTRA. Sin integración bancaria, un QR o transferencia solo es una
+# promesa hasta que alguien lo ve en la cuenta: espera en QR_POR_CONFIRMAR y la
+# confirmación manual lo pasa a BANCO_QR (ver cobros_qr_service).
 _ROL_POR_METODO = {
     "EFECTIVO": R.CAJA_EFECTIVO,
-    "QR": R.BANCO_QR,
-    "TRANSFERENCIA": R.BANCO_QR,
+    "QR": R.QR_POR_CONFIRMAR,
+    "TRANSFERENCIA": R.QR_POR_CONFIRMAR,
     "TARJETA": R.TARJETAS_POR_COBRAR,
 }
+
+# Dinero que SALE: lo ordena la empresa, así que baja directo del banco.
+_ROL_SALIDA_POR_METODO = {**_ROL_POR_METODO, "QR": R.BANCO_QR, "TRANSFERENCIA": R.BANCO_QR}
 
 _ROL_POR_PAGO_COMPRA = {
     "CONTADO_EFECTIVO": R.CAJA_EFECTIVO,
@@ -35,8 +41,8 @@ def _ref(doc_id) -> str:
     return str(doc_id)[-6:].upper()
 
 
-def rol_por_metodo(metodo: str) -> R:
-    rol = _ROL_POR_METODO.get(str(metodo).upper().strip())
+def rol_por_metodo(metodo: str, *, salida: bool = False) -> R:
+    rol = (_ROL_SALIDA_POR_METODO if salida else _ROL_POR_METODO).get(str(metodo).upper().strip())
     if rol is None:
         # Un método nuevo sin mapear no debe contabilizarse como efectivo en silencio.
         raise ContabilidadError(f"Método de pago sin cuenta contable asignada: {metodo}.")
@@ -127,7 +133,7 @@ def asiento_movimiento_caja(mov, metodo: str = "EFECTIVO") -> AsientoBorrador:
         referencia_id=str(mov.id),
         clave_idempotencia=f"CAJA:{mov.id}",
     )
-    medio = rol_por_metodo(metodo)
+    medio = rol_por_metodo(metodo, salida=es_gasto)
     if es_gasto:
         b.debe(monto, rol=R.GASTOS_CAJA, descripcion=glosa)
         b.haber(monto, rol=medio, descripcion="Salida de caja")
@@ -135,6 +141,51 @@ def asiento_movimiento_caja(mov, metodo: str = "EFECTIVO") -> AsientoBorrador:
         # El contador reclasifica (aporte, venta externa, préstamo…) desde la transitoria.
         b.debe(monto, rol=medio, descripcion="Ingreso a caja")
         b.haber(monto, rol=R.INGRESOS_CAJA_POR_CLASIFICAR, descripcion=glosa)
+    return b
+
+
+def asiento_arqueo(sesion, diferencia: Decimal) -> AsientoBorrador:
+    """Cierre de caja: lo contado menos lo esperado (negativo = faltante)."""
+    diferencia = redondear(diferencia)
+    b = AsientoBorrador(
+        diario=TipoDiario.CAJA,
+        fecha=sesion.cerrada_at,
+        descripcion=f"Arqueo de caja de {sesion.cajero_name}: {'faltante' if diferencia < CERO else 'sobrante'}",
+        sucursal_id=sesion.sucursal_id,
+        referencia_tipo="ARQUEO",
+        referencia_id=str(sesion.id),
+        clave_idempotencia=f"ARQUEO:{sesion.id}",
+    )
+    monto = abs(diferencia)
+    if diferencia < CERO:
+        b.debe(monto, rol=R.DIFERENCIAS_CAJA, descripcion="Faltante de caja")
+        b.haber(monto, rol=R.CAJA_EFECTIVO, descripcion="Faltante de caja")
+    elif diferencia > CERO:
+        b.debe(monto, rol=R.CAJA_EFECTIVO, descripcion="Sobrante de caja")
+        b.haber(monto, rol=R.DIFERENCIAS_CAJA, descripcion="Sobrante de caja")
+    return b
+
+
+def asiento_confirmacion_qr(origen, recibido: Decimal, banco: str, referencia: str, clave: str, fecha) -> AsientoBorrador:
+    """El dinero se vio en el banco: sale de "por confirmar" y entra a Bancos."""
+    esperado = redondear(origen.cobro_qr.monto)
+    recibido = redondear(recibido)
+    b = AsientoBorrador(
+        diario=TipoDiario.BANCO,
+        fecha=fecha,
+        descripcion=f"Confirmación de cobro {origen.codigo} — {banco}, ref. {referencia}",
+        sucursal_id=origen.sucursal_id,
+        referencia_tipo="CONFIRMACION_QR",
+        referencia_id=str(origen.id),
+        clave_idempotencia=clave,
+    )
+    if recibido > CERO:
+        b.debe(recibido, rol=R.BANCO_QR, descripcion=f"{banco} ref. {referencia}")
+    if recibido < esperado:
+        b.debe(esperado - recibido, rol=R.DIFERENCIAS_CAJA, descripcion="Recibido de menos en el banco")
+    b.haber(esperado, codigo=origen.cobro_qr.cuenta_codigo, descripcion=f"Cobro {origen.codigo} confirmado")
+    if recibido > esperado:
+        b.haber(recibido - esperado, rol=R.DIFERENCIAS_CAJA, descripcion="Recibido de más en el banco")
     return b
 
 
@@ -360,7 +411,7 @@ def asiento_egreso_fondo_promocion(mov) -> AsientoBorrador:
     )
     monto = redondear(mov.monto)
     b.debe(monto, rol=R.GASTOS_CAJA, descripcion=mov.descripcion)
-    b.haber(monto, rol=rol_por_metodo(mov.metodo_pago), descripcion="Salida del fondo de promoción")
+    b.haber(monto, rol=rol_por_metodo(mov.metodo_pago, salida=True), descripcion="Salida del fondo de promoción")
     return b
 
 

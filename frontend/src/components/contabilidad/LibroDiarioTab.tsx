@@ -11,13 +11,17 @@ import {
 import { FileSpreadsheet, Loader2, Calendar, CheckCircle2, AlertCircle, Plus, Undo2, Lock } from 'lucide-react';
 import Pagination from '../Pagination';
 import AsientoManualModal from './AsientoManualModal';
+import { exportarDiario } from './exportarDiario';
+import { fmtDia } from './formatoContable';
 
 const DIARIOS: { id: TipoDiario | 'TODOS'; label: string }[] = [
   { id: 'TODOS', label: 'Todos los diarios' },
   { id: 'VENTAS', label: 'Ventas' },
   { id: 'COMPRAS', label: 'Compras' },
   { id: 'CAJA', label: 'Caja (gastos, ingresos, abonos)' },
-  { id: 'GENERAL', label: 'General (manuales)' },
+  { id: 'BANCO', label: 'Banco (QR confirmados, depósitos)' },
+  { id: 'INVENTARIO', label: 'Inventario (ajustes, mermas)' },
+  { id: 'GENERAL', label: 'General (manuales, apertura)' },
 ];
 
 const formatBs = (num: number) => `Bs. ${num.toLocaleString('es-BO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -53,15 +57,18 @@ export default function LibroDiarioTab() {
   const [modalAbierto, setModalAbierto] = useState(false);
   const LIMIT = 20;
 
+  const filtro = {
+    fecha_inicio: fechaInicio ? rangoDiaBolivia(fechaInicio) : undefined,
+    fecha_fin: fechaFin ? rangoDiaBolivia(fechaFin, true) : undefined,
+    diario: diario === 'TODOS' ? undefined : diario,
+  };
   const { data, isLoading } = useQuery({
     queryKey: ['asientos-contables', fechaInicio, fechaFin, diario, page],
-    queryFn: () => getAsientos({
-      fecha_inicio: fechaInicio ? rangoDiaBolivia(fechaInicio) : undefined,
-      fecha_fin: fechaFin ? rangoDiaBolivia(fechaFin, true) : undefined,
-      diario: diario === 'TODOS' ? undefined : diario,
-      page,
-      limit: LIMIT,
-    }),
+    queryFn: () => getAsientos({ ...filtro, page, limit: LIMIT }),
+  });
+  const exportar = useMutation({
+    mutationFn: (formato: 'excel' | 'pdf') => exportarDiario(formato, filtro, `Del ${fmtDia(fechaInicio)} al ${fmtDia(fechaFin)}`),
+    onError: (err: Error) => toast.error(err.message),
   });
 
   const reversa = useMutation({
@@ -112,9 +119,21 @@ export default function LibroDiarioTab() {
             {DIARIOS.map(d => <option key={d.id} value={d.id}>{d.label}</option>)}
           </select>
         </div>
+        <div className="ml-auto flex gap-2">
+          {(['excel', 'pdf'] as const).map(f => (
+            <button
+              key={f}
+              onClick={() => exportar.mutate(f)}
+              disabled={exportar.isPending}
+              className="px-3 py-2 text-sm font-bold text-gray-700 bg-white border border-gray-200 rounded-xl hover:bg-gray-50 disabled:opacity-50"
+            >
+              {exportar.isPending && exportar.variables === f ? 'Exportando…' : f === 'excel' ? 'Excel' : 'PDF'}
+            </button>
+          ))}
+        </div>
         <button
           onClick={() => setModalAbierto(true)}
-          className="ml-auto flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-xl text-sm font-bold shadow-md"
+          className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-xl text-sm font-bold shadow-md"
         >
           <Plus size={16} /> Nuevo asiento
         </button>

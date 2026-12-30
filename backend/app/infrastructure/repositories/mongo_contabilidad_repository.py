@@ -8,9 +8,11 @@ from pymongo.errors import DuplicateKeyError
 
 from app.domain.models.contabilidad import (
     AsientoContable,
+    CobroQR,
     ConfigContable,
     CuentaContable,
     EstadoAsiento,
+    EstadoCobroQR,
     MayorMovimiento,
     SecuenciaContable,
     TipoDiario,
@@ -58,6 +60,16 @@ def _clave_orden_codigo(cuenta: CuentaContable) -> list[tuple[int, int | str]]:
     aunque exista un código legado con letras.
     """
     return [(0, int(p)) if p.isascii() and p.isdigit() else (1, p) for p in cuenta.codigo.split(".")]
+
+
+def _filtro_referencia(tenant_id: str, referencia_tipo: str, referencia_id: str | None) -> dict:
+    filtro: dict = {
+        "tenant_id": tenant_id, "referencia_tipo": referencia_tipo, "reversa_de_id": None,
+        "gestion": {"$type": "int"},  # sin asientos legados
+    }
+    if referencia_id is not None:
+        filtro["referencia_id"] = referencia_id
+    return filtro
 
 
 class MongoCuentaContableRepository(CuentaContableRepository):
@@ -283,16 +295,63 @@ class MongoAsientoContableRepository(AsientoContableRepository):
         return _a_decimal(filas[0]["debe"]), _a_decimal(filas[0]["haber"])
 
     async def cadena(
-        self, tenant_id: str, diario: TipoDiario, gestion: int, session=None
+        self, tenant_id: str, diario: TipoDiario, gestion: int, desde_numero: int, hasta_numero: int, limite: int
     ) -> list[AsientoContable]:
         return (
-            await AsientoContable.find(
-                {"tenant_id": tenant_id, "diario": diario.value, "gestion": gestion},
-                session=session,
-            )
+            await AsientoContable.find({
+                "tenant_id": tenant_id, "diario": diario.value, "gestion": gestion,
+                "numero": {"$gt": desde_numero, "$lte": hasta_numero},
+            })
             .sort([("numero", 1)])
+            .limit(limite)
             .to_list()
         )
+
+    async def vigentes_por_referencia(
+        self, tenant_id: str, referencia_tipo: str, referencia_id: str | None = None, session=None
+    ) -> list[AsientoContable]:
+        filtro = _filtro_referencia(tenant_id, referencia_tipo, referencia_id)
+        filtro["estado"] = EstadoAsiento.PUBLICADO.value
+        return await AsientoContable.find(filtro, session=session).sort([("_id", 1)]).to_list()
+
+    async def contar_por_referencia(
+        self, tenant_id: str, referencia_tipo: str, referencia_id: str | None = None, session=None
+    ) -> int:
+        return await AsientoContable.get_pymongo_collection().count_documents(
+            _filtro_referencia(tenant_id, referencia_tipo, referencia_id), session=session
+        )
+
+    async def actualizar_cobro_qr(
+        self, tenant_id: str, asiento_id: str, cobro: CobroQR, estado_actual: EstadoCobroQR, session=None
+    ) -> bool:
+        datos = cobro.model_dump()
+        datos["estado"] = cobro.estado.value
+        for campo in ("monto", "monto_recibido"):
+            if datos[campo] is not None:
+                datos[campo] = Decimal128(str(datos[campo]))
+        res = await AsientoContable.get_pymongo_collection().update_one(
+            {"_id": ObjectId(asiento_id), "tenant_id": tenant_id, "cobro_qr.estado": estado_actual.value},
+            {"$set": {"cobro_qr": datos}},
+            session=session,
+        )
+        return res.matched_count == 1
+
+    async def listar_cobros_qr(
+        self, tenant_id: str, estado: EstadoCobroQR, sucursal_id: str | None, skip: int, limit: int
+    ) -> tuple[list[AsientoContable], int, Decimal]:
+        filtro: dict = {"tenant_id": tenant_id, "cobro_qr.estado": estado.value}
+        if sucursal_id:
+            filtro["sucursal_id"] = sucursal_id
+        # Pendientes: primero los más antiguos (los que más urge buscar en el banco).
+        orden = 1 if estado == EstadoCobroQR.PENDIENTE else -1
+        items = await AsientoContable.find(filtro).sort([("fecha", orden)]).skip(skip).limit(limit).to_list()
+        resumen = await AsientoContable.get_pymongo_collection().aggregate([
+            {"$match": filtro},
+            {"$group": {"_id": None, "n": {"$sum": 1}, "monto": {"$sum": "$cobro_qr.monto"}}},
+        ]).to_list(length=1)
+        if not resumen:
+            return items, 0, Decimal("0")
+        return items, int(resumen[0]["n"]), _a_decimal(resumen[0]["monto"])
 
     async def totales_mayor(self, tenant_id: str, asiento_ids: list[str]) -> dict[str, tuple]:
         if not asiento_ids:

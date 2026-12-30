@@ -18,7 +18,7 @@ from app.domain.models.caja import (
 from app.domain.models.cliente import Cliente
 from app.domain.models.inventario import Inventario, InventoryLog, TipoMovimiento
 from app.domain.models.product import Product
-from app.domain.models.sale import PagoItem, Sale
+from app.domain.models.sale import PagoItem, QRInfo, Sale
 from app.domain.models.user import User, UserRole
 from app.infrastructure.core.config import settings
 from app.infrastructure.db import get_client
@@ -355,6 +355,8 @@ class SalesAnulacionService:
                             items=sale.items,
                             total=sale.total,
                             pagos=new_pagos,
+                            # Sin esto la venta corregida a QR nunca aparece como pendiente de confirmar.
+                            qr_info=QRInfo() if metodo_pago_correcto == "QR" else None,
                             descuento=sale.descuento,
                             cliente_id=sale.cliente_id,
                             cliente=sale.cliente,

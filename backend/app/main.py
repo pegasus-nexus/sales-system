@@ -63,10 +63,14 @@ async def lifespan(app: FastAPI):
                 print(f"[SystemMonitorWorker] Advertencia en ciclo de sondeo: {exc}")
 
     worker_task = asyncio.create_task(periodic_monitor_worker())
+
+    from app.application.services.contabilidad.vigilante import vigilar_contabilidad
+    contable_task = asyncio.create_task(vigilar_contabilidad())
     
     yield
     
     worker_task.cancel()
+    contable_task.cancel()
 
 app = FastAPI(
     lifespan=lifespan,

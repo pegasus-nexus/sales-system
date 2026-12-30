@@ -3,6 +3,7 @@ import logging
 from app.utils.errors import reintentar_transitorio
 from app.utils.errors import CajaErrors, handle_service_error
 from datetime import datetime, timezone
+from decimal import Decimal
 from bson import ObjectId
 from fastapi import HTTPException
 
@@ -11,6 +12,7 @@ from app.domain.models.user import User
 from app.domain.schemas.caja import AbrirCajaIn, CerrarCajaIn
 from app.domain.models.base import DecimalMoney
 from app.application.services.caja_access import puede_acceder_sesion
+from app.application.services.caja_totales import calcular_totales
 
 logger = logging.getLogger("CajaService")
 
@@ -84,12 +86,34 @@ class CajaService:
         if sesion.estado == EstadoSesion.CERRADA:
             raise HTTPException(status_code=400, detail=CajaErrors.SESION_YA_CERRADA)
 
-        sesion.estado                = EstadoSesion.CERRADA
-        sesion.cerrada_at            = datetime.now(timezone.utc)
-        sesion.monto_cierre_fisico   = DecimalMoney(str(round(body.monto_fisico_contado, 1)))
-        sesion.notas_cierre          = body.notas
-        await sesion.save()
-        return sesion
+        return await reintentar_transitorio(
+            lambda: CajaService._cerrar_una_vez(sesion_id, body, current_user), "cerrar_caja"
+        )
+
+    @staticmethod
+    async def _cerrar_una_vez(sesion_id: str, body: CerrarCajaIn, current_user: User) -> CajaSesion:
+        """Cierra, calcula la diferencia del arqueo y la contabiliza en una sola transacción."""
+        from app.application.services.contabilidad.integracion import ContabilidadIntegracion
+
+        async with await get_client().start_session() as session:
+            async with session.start_transaction():
+                sesion = await CajaSesion.get(sesion_id, session=session)
+                if not sesion or sesion.estado == EstadoSesion.CERRADA:
+                    raise HTTPException(status_code=400, detail=CajaErrors.SESION_YA_CERRADA)
+                movimientos = await CajaMovimiento.find(
+                    {"tenant_id": sesion.tenant_id, "sesion_id": sesion_id}, session=session
+                ).to_list()
+                esperado = calcular_totales(movimientos, sesion.monto_inicial).saldo_calculado
+                contado = Decimal(str(round(body.monto_fisico_contado, 1)))
+
+                sesion.estado = EstadoSesion.CERRADA
+                sesion.cerrada_at = datetime.now(timezone.utc)
+                sesion.monto_cierre_fisico = DecimalMoney(str(contado))
+                sesion.monto_diferencia = DecimalMoney(str((contado - esperado).quantize(Decimal("0.01"))))
+                sesion.notas_cierre = body.notas
+                await sesion.save(session=session)
+                await ContabilidadIntegracion.registrar_arqueo(sesion, sesion.monto_diferencia, current_user, session)
+                return sesion
 
     @staticmethod
     async def registrar_movimiento_manual(

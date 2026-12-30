@@ -56,6 +56,7 @@ class LibroDiarioService:
         usuario_nombre: str,
         sucursal_id: str | None = None,
         diario: TipoDiario = TipoDiario.GENERAL,
+        referencia_tipo: str = "MANUAL",
     ) -> AsientoContable:
         for ln in lineas:
             if ln.rol is not None:
@@ -70,7 +71,7 @@ class LibroDiarioService:
             descripcion=descripcion,
             lineas=lineas,
             sucursal_id=sucursal_id,
-            referencia_tipo="MANUAL",
+            referencia_tipo=referencia_tipo,
             es_automatico=False,
         )
 
@@ -136,6 +137,6 @@ class LibroDiarioService:
         resultados = []
         for diario in TipoDiario:
             r = await self._posting.verificar_cadena(tenant_id, diario, gestion)
-            if r["asientos"]:
+            if r["asientos"] or not r["ok"]:
                 resultados.append({"diario": diario.value, **r})
         return resultados

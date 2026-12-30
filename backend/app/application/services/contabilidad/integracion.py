@@ -5,6 +5,7 @@ publicar, se lanza HTTPException(422) y la transacción completa se aborta
 (modo estricto, decisión del 2026-12-18). Nunca se traga un error.
 """
 import logging
+from datetime import UTC, datetime
 
 from fastapi import HTTPException
 
@@ -18,7 +19,7 @@ from app.application.services.contabilidad.fabrica import (
     posting_service,
     repositorio_asientos,
 )
-from app.domain.models.contabilidad import AsientoContable
+from app.domain.models.contabilidad import AsientoContable, EstadoCobroQR
 
 logger = logging.getLogger("ContabilidadIntegracion")
 
@@ -53,6 +54,54 @@ async def _revertir_por_clave(tenant_id: str, clave: str, motivo: str, user, ses
         raise HTTPException(status_code=422, detail=f"Contabilidad: {e}") from e
 
 
+async def _revertir_vigente(
+    tenant_id: str, referencia_tipo: str, referencia_id: str, motivo: str, user, session
+) -> AsientoContable | None:
+    vigentes = await repositorio_asientos().vigentes_por_referencia(
+        tenant_id, referencia_tipo, referencia_id, session=session
+    )
+    if not vigentes:
+        logger.info("Sin asiento vigente para %s %s; reversa omitida.", referencia_tipo, referencia_id)
+        return None
+    uid, nombre = _usuario(user)
+    try:
+        return await posting_service().revertir(tenant_id, vigentes[0], motivo, uid, nombre, session=session)
+    except ContabilidadError as e:
+        raise HTTPException(status_code=422, detail=f"Contabilidad: {e}") from e
+
+
+async def _deuda_en_apertura(cxp, session) -> bool:
+    """La deuda es anterior al libro pero entró con el asiento de apertura: sus pagos sí se contabilizan."""
+    aperturas = await repositorio_asientos().vigentes_por_referencia(cxp.tenant_id, "APERTURA", session=session)
+    return any(
+        ln.tercero_tipo == "PROVEEDOR" and ln.tercero_id == cxp.proveedor_id and ln.haber > 0
+        for a in aperturas for ln in a.lineas
+    )
+
+
+async def publicar_confirmacion_qr(
+    tenant_id: str, origen: AsientoContable, recibido, banco: str, referencia: str, user, session
+) -> AsientoContable:
+    """Asiento de confirmación + seguimiento del cobro, en la misma transacción."""
+    repo = repositorio_asientos()
+    n = await repo.contar_por_referencia(tenant_id, "CONFIRMACION_QR", str(origen.id), session=session)
+    ahora = datetime.now(UTC)
+    borrador = reglas.asiento_confirmacion_qr(
+        origen, recibido, banco, referencia, f"CONFIRMACION_QR:{origen.id}:{n + 1}", ahora
+    )
+    asiento = await _publicar(tenant_id, borrador, user, session)
+    cobro = origen.cobro_qr.model_copy(update={
+        "estado": EstadoCobroQR.CONFIRMADO, "monto_recibido": redondear(recibido), "banco": banco,
+        "referencia": referencia, "confirmado_at": ahora, "confirmado_por": _usuario(user)[1],
+        "asiento_confirmacion_id": str(asiento.id),
+    })
+    if not await repo.actualizar_cobro_qr(
+        tenant_id, str(origen.id), cobro, estado_actual=EstadoCobroQR.PENDIENTE, session=session
+    ):
+        raise HTTPException(status_code=409, detail="Este cobro ya fue confirmado o anulado.")
+    return asiento
+
+
 class ContabilidadIntegracion:
     @staticmethod
     async def registrar_venta(sale, user, session) -> AsientoContable | None:
@@ -60,7 +109,45 @@ class ContabilidadIntegracion:
 
     @staticmethod
     async def revertir_venta(sale, motivo: str, user, session) -> AsientoContable | None:
-        return await _revertir_por_clave(sale.tenant_id, f"VENTA:{sale.id}", f"Anulación de venta ({motivo})", user, session)
+        # Por referencia y no por clave: si a la venta se le cambió la fecha, su asiento
+        # vigente ya no es el primero.
+        return await _revertir_vigente(sale.tenant_id, "VENTA", str(sale.id), f"Anulación de venta ({motivo})", user, session)
+
+    @staticmethod
+    async def refechar_venta(sale, user, session) -> AsientoContable | None:
+        """La venta cambió de fecha: revierte su asiento en la fecha vieja y lo registra en la nueva.
+
+        Con cualquiera de las dos fechas en un periodo cerrado se rechaza todo el cambio.
+        """
+        repo = repositorio_asientos()
+        vigentes = await repo.vigentes_por_referencia(sale.tenant_id, "VENTA", str(sale.id), session=session)
+        if not vigentes:
+            logger.info("Venta %s sin asiento; cambio de fecha no contabilizado.", sale.id)
+            return None
+        anterior, cobro = vigentes[0], vigentes[0].cobro_qr
+        uid, nombre = _usuario(user)
+        servicio = posting_service()
+        try:
+            await servicio.exigir_periodo_abierto(sale.tenant_id, anterior.fecha, session)
+            await servicio.revertir(
+                sale.tenant_id, anterior, "Cambio de fecha de la venta", uid, nombre, fecha=anterior.fecha, session=session
+            )
+        except ContabilidadError as e:
+            raise HTTPException(status_code=422, detail=f"Contabilidad: {e}") from e
+        borrador = reglas.asiento_venta(sale)
+        n = await repo.contar_por_referencia(sale.tenant_id, "VENTA", str(sale.id), session=session)
+        borrador.clave_idempotencia = f"VENTA:{sale.id}:F{n}"
+        nuevo = await _publicar(sale.tenant_id, borrador, user, session)
+        if nuevo and cobro and cobro.estado == EstadoCobroQR.CONFIRMADO:
+            # El dinero sigue en el banco: la confirmación se conserva sobre el asiento nuevo.
+            await publicar_confirmacion_qr(
+                sale.tenant_id, nuevo, cobro.monto_recibido, cobro.banco or "", cobro.referencia or "", user, session,
+            )
+        return nuevo
+
+    @staticmethod
+    async def registrar_arqueo(sesion, diferencia, user, session) -> AsientoContable | None:
+        return await _publicar(sesion.tenant_id, reglas.asiento_arqueo(sesion, diferencia), user, session)
 
     @staticmethod
     async def registrar_movimiento_caja(mov, user, session, metodo: str = "EFECTIVO") -> AsientoContable | None:
@@ -146,7 +233,7 @@ class ContabilidadIntegracion:
         compra = await repositorio_asientos().por_clave(
             cxp.tenant_id, f"COMPRA:{cxp.purchase_reception_id}", session=session
         )
-        if not compra:
+        if not compra and not await _deuda_en_apertura(cxp, session):
             logger.info("CxP %s sin asiento de compra; pago no contabilizado.", cxp.id)
             return None
         return await _publicar(cxp.tenant_id, reglas.asiento_pago_proveedor(cxp, pago), user, session)

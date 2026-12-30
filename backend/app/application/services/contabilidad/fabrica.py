@@ -4,8 +4,18 @@ Los servicios dependen de interfaces de repositorio; aquí se eligen las
 implementaciones MongoDB. Los tests pueden construir los servicios con
 repositorios falsos sin tocar este archivo.
 """
+from app.application.services.contabilidad.apertura_service import (
+    AperturaService,
+    FondosService,
+)
+from app.application.services.contabilidad.auxiliares_service import (
+    AuxiliaresService,
+)
 from app.application.services.contabilidad.libro_diario_service import (
     LibroDiarioService,
+)
+from app.application.services.contabilidad.monitor_service import (
+    MonitorContableService,
 )
 from app.application.services.contabilidad.plan_cuentas_service import (
     PlanCuentasService,
@@ -19,6 +29,9 @@ from app.infrastructure.repositories.mongo_contabilidad_repository import (
     MongoConfigContableRepository,
     MongoCuentaContableRepository,
     MongoSecuenciaContableRepository,
+)
+from app.infrastructure.repositories.mongo_control_contable_repository import (
+    MongoControlContableRepository,
 )
 from app.infrastructure.uow.mongo_uow import MongoUnitOfWork
 
@@ -46,3 +59,25 @@ def posting_service() -> PostingService:
 
 def reportes_contables_service() -> ReportesContablesService:
     return ReportesContablesService(MongoCuentaContableRepository(), repositorio_asientos())
+
+
+def monitor_contable_service() -> MonitorContableService:
+    return MonitorContableService(
+        MongoCuentaContableRepository(), MongoConfigContableRepository(), repositorio_asientos(),
+        posting_service(), MongoControlContableRepository(), MongoUnitOfWork,
+    )
+
+
+def apertura_service() -> AperturaService:
+    return AperturaService(
+        MongoCuentaContableRepository(), repositorio_asientos(), plan_cuentas_service(), posting_service(),
+        MongoControlContableRepository(), MongoUnitOfWork,
+    )
+
+
+def fondos_service() -> FondosService:
+    return FondosService(plan_cuentas_service(), libro_diario_service())
+
+
+def auxiliares_service() -> AuxiliaresService:
+    return AuxiliaresService(plan_cuentas_service(), MongoCuentaContableRepository(), MongoControlContableRepository())

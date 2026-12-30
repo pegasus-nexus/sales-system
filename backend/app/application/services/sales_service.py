@@ -61,6 +61,10 @@ class SalesService:
 
                 await CajaMovimiento.find(CajaMovimiento.sale_id == sale_id, session=session).update({"$set": {"fecha": nueva_fecha, "created_at": nueva_fecha}}, session=session)
 
+                if not sale.anulada:
+                    from app.application.services.contabilidad.integracion import ContabilidadIntegracion
+                    await ContabilidadIntegracion.refechar_venta(sale, current_user, session)
+
         return sale
 
     @staticmethod

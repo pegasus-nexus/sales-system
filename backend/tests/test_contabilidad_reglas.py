@@ -69,7 +69,7 @@ def test_venta_mixta_qr_y_efectivo_con_cambio():
     b = reglas.asiento_venta(_sale("50.00", [("QR", "30.00"), ("EFECTIVO", "30.00")]))
     _cuadra(b)
     r = _por_rol(b)
-    assert r[R.BANCO_QR] == (D("30.00"), D("0"))
+    assert r[R.QR_POR_CONFIRMAR] == (D("30.00"), D("0"))
     assert r[R.CAJA_EFECTIVO] == (D("20.00"), D("0"))
 
 
@@ -127,7 +127,7 @@ def test_ingreso_manual_qr_va_a_transitoria():
     b = reglas.asiento_movimiento_caja(mov, "QR")
     _cuadra(b)
     r = _por_rol(b)
-    assert r[R.BANCO_QR] == (D("50.00"), D("0"))
+    assert r[R.QR_POR_CONFIRMAR] == (D("50.00"), D("0"))
     assert r[R.INGRESOS_CAJA_POR_CLASIFICAR] == (D("0"), D("50.00"))
 
 
@@ -146,7 +146,7 @@ def test_abono_mixto_contra_cxc():
     r = _por_rol(b)
     assert r[R.CXC_CLIENTES] == (D("0"), D("60.00"))
     assert r[R.CAJA_EFECTIVO] == (D("40.00"), D("0"))
-    assert r[R.BANCO_QR] == (D("20.00"), D("0"))
+    assert r[R.QR_POR_CONFIRMAR] == (D("20.00"), D("0"))
 
 
 @pytest.mark.parametrize(

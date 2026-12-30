@@ -21,12 +21,18 @@ import {
   Settings,
   Library,
   ListChecks,
+  Landmark,
+  ShieldCheck,
+  Users,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import LibroDiarioTab from '../components/contabilidad/LibroDiarioTab';
 import ConfiguracionContableTab from '../components/contabilidad/ConfiguracionContableTab';
 import LibroMayorTab from '../components/contabilidad/LibroMayorTab';
 import FiltrosContables from '../components/contabilidad/FiltrosContables';
+import BancosQRTab from '../components/contabilidad/BancosQRTab';
+import ControlTab from '../components/contabilidad/ControlTab';
+import AuxiliaresTab from '../components/contabilidad/AuxiliaresTab';
 import SumasSaldosTab from '../components/contabilidad/SumasSaldosTab';
 import { BalanceMayorView, EstadoResultadosMayorView } from '../components/contabilidad/EstadosMayor';
 
@@ -36,10 +42,13 @@ const TAB_OPTIONS = [
   { id: 'plan', label: 'Plan de Cuentas', icon: BookOpen },
   { id: 'diario', label: 'Libro Diario (Asientos)', icon: FileSpreadsheet },
   { id: 'mayor', label: 'Libro Mayor', icon: Library },
+  { id: 'bancos', label: 'Bancos y QR', icon: Landmark },
+  { id: 'auxiliares', label: 'Clientes y Proveedores', icon: Users },
   { id: 'sumas', label: 'Sumas y Saldos', icon: ListChecks },
   { id: 'resultados', label: 'Estado de Resultados', icon: FileText },
   { id: 'balance', label: 'Balance General', icon: Scale },
   { id: 'flujo', label: 'Flujo de Efectivo', icon: TrendingUp },
+  { id: 'control', label: 'Control', icon: ShieldCheck },
   { id: 'config', label: 'Configuración y Cierre', icon: Settings },
 ] as const;
 
@@ -164,7 +173,7 @@ export default function ContabilidadPage() {
         )}
       </div>
 
-      <div className="flex gap-2 mb-6 overflow-x-auto pb-2 custom-scrollbar items-center print:hidden">
+      <div className="flex flex-wrap shrink-0 gap-2 mb-6 items-center print:hidden">
         {TAB_OPTIONS.map(tab => (
           <button
             key={tab.id}
@@ -188,6 +197,10 @@ export default function ContabilidadPage() {
           Imprimir / PDF
         </button>
       </div>
+
+      {activeTab === 'bancos' && <BancosQRTab sucursales={sucursales} />}
+      {activeTab === 'auxiliares' && <AuxiliaresTab />}
+      {activeTab === 'control' && <ControlTab sucursales={sucursales} />}
 
       {activeTab === 'plan' && (
         <div className="bg-white rounded-2xl shadow-sm border border-gray-200 flex-1 overflow-hidden flex flex-col">

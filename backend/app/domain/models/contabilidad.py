@@ -65,6 +65,7 @@ class RolContable(str, enum.Enum):
 
     CAJA_EFECTIVO = "CAJA_EFECTIVO"
     BANCO_QR = "BANCO_QR"
+    QR_POR_CONFIRMAR = "QR_POR_CONFIRMAR"
     TARJETAS_POR_COBRAR = "TARJETAS_POR_COBRAR"
     CXC_CLIENTES = "CXC_CLIENTES"
     INVENTARIO = "INVENTARIO"
@@ -77,6 +78,9 @@ class RolContable(str, enum.Enum):
     MERMAS_INVENTARIO = "MERMAS_INVENTARIO"
     INVENTARIO_EN_TRANSITO = "INVENTARIO_EN_TRANSITO"
     INGRESOS_DIFERIDOS = "INGRESOS_DIFERIDOS"
+    DIFERENCIAS_CAJA = "DIFERENCIAS_CAJA"
+    COMISIONES_FINANCIERAS = "COMISIONES_FINANCIERAS"
+    CAPITAL = "CAPITAL"
 
 
 class CuentaContable(Document, SoftDeleteMixin):
@@ -125,6 +129,31 @@ class LineaAsiento(BaseModel):
     tercero_tipo: str | None = None  # "CLIENTE" | "PROVEEDOR"
 
 
+class EstadoCobroQR(str, enum.Enum):
+    PENDIENTE = "PENDIENTE"  # el cliente dice que pagó; nadie lo vio aún en el banco
+    CONFIRMADO = "CONFIRMADO"
+    ANULADO = "ANULADO"  # la operación de origen se anuló
+
+
+class CobroQR(BaseModel):
+    """Seguimiento de un cobro por QR o transferencia hasta que se confirma en el banco.
+
+    Es estado operativo del asiento de origen, no parte del hecho contable: queda
+    fuera del hash. La confirmación en sí es otro asiento (diario BANCO), que sí
+    entra en la cadena.
+    """
+
+    monto: DecimalMoney
+    cuenta_codigo: str  # cuenta de tránsito usada en el asiento de origen
+    estado: EstadoCobroQR = EstadoCobroQR.PENDIENTE
+    monto_recibido: DecimalMoney | None = None
+    banco: str | None = None
+    referencia: str | None = None
+    confirmado_at: datetime | None = None
+    confirmado_por: str | None = None
+    asiento_confirmacion_id: str | None = None
+
+
 class AsientoContable(Document):
     """Asiento contable (comprobante). Inmutable una vez publicado."""
 
@@ -157,6 +186,8 @@ class AsientoContable(Document):
     creado_por: str | None = None  # nombre legible (snapshot)
     created_at: datetime = Field(default_factory=_ahora)
 
+    cobro_qr: CobroQR | None = None
+
     # Compatibilidad con asientos anteriores a la Fase 1.
     anulado: bool = False
 
@@ -165,6 +196,11 @@ class AsientoContable(Document):
         indexes = [
             [("tenant_id", 1), ("fecha", -1), ("numero", -1)],
             [("tenant_id", 1), ("referencia_tipo", 1), ("referencia_id", 1)],
+            IndexModel(
+                [("tenant_id", 1), ("cobro_qr.estado", 1), ("fecha", 1)],
+                partialFilterExpression={"cobro_qr.estado": {"$exists": True}},
+                name="cobros_qr_por_estado",
+            ),
             IndexModel(
                 [("tenant_id", 1), ("clave_idempotencia", 1)],
                 unique=True,
@@ -256,3 +292,45 @@ class ConfigContable(Document):
     class Settings:
         name = "config_contable"
         indexes = [IndexModel([("tenant_id", 1)], unique=True, name="uq_tenant")]
+
+
+class SeveridadHallazgo(str, enum.Enum):
+    CRITICO = "CRITICO"  # los libros no reflejan la operación
+    ADVERTENCIA = "ADVERTENCIA"  # algo que una persona debe revisar
+
+
+class HallazgoContable(BaseModel):
+    codigo: str
+    severidad: SeveridadHallazgo
+    titulo: str
+    detalle: str
+    cantidad: int = 1
+    diferencia: DecimalMoney | None = None
+    ejemplos: list[str] = []
+
+
+class RevisionContable(Document):
+    """Resultado de una revisión de integridad (diaria automática o pedida a mano)."""
+
+    tenant_id: str
+    dia: str  # YYYY-MM-DD en hora de Bolivia
+    automatica: bool = False
+    estado: str = "EN_CURSO"  # EN_CURSO | OK | ADVERTENCIA | CRITICO | ERROR
+    hallazgos: list[HallazgoContable] = []
+    controles: list[str] = []  # controles ejecutados
+    solicitada_por: str | None = None
+    created_at: datetime = Field(default_factory=_ahora)
+    terminada_at: datetime | None = None
+
+    class Settings:
+        name = "revisiones_contables"
+        indexes = [
+            [("tenant_id", 1), ("created_at", -1)],
+            # Una sola revisión automática por día aunque haya varias instancias del servidor.
+            IndexModel(
+                [("tenant_id", 1), ("dia", 1)],
+                unique=True,
+                partialFilterExpression={"automatica": True},
+                name="uq_tenant_dia_automatica",
+            ),
+        ]

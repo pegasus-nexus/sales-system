@@ -612,64 +612,18 @@ class QRInfoUpdate(BaseModel):
 @router.patch("/sales/{sale_id}/qr", response_model=Sale)
 
 async def update_qr_info(
-
     sale_id: str,
-
     qr_data: QRInfoUpdate,
-
     current_user: User = Depends(get_current_active_user)
-
 ):
+    """Confirma a mano un cobro QR (banco, referencia, monto) y lo pasa a Bancos en la contabilidad."""
+    from app.application.services.contabilidad.cobros_qr_service import CobrosQRService
 
-    """
+    return await CobrosQRService.confirmar_venta(
+        current_user.tenant_id or "default", sale_id, qr_data.banco, qr_data.referencia,
+        qr_data.monto_transferido, current_user,
+    )
 
-    Updates the QR payment tracking info (Bank, Reference, Amount) and marks it as confirmed.
-
-    """
-
-    sale = await Sale.get(sale_id)
-
-    if not sale or sale.tenant_id != (current_user.tenant_id or "default"):
-
-        raise HTTPException(status_code=404, detail="Sale not found")
-
-        
-
-    if current_user.role not in [UserRole.ADMIN_MATRIZ, UserRole.ADMIN, UserRole.SUPERADMIN, "ADMIN_MATRIZ", "ADMIN", "SUPERADMIN"]:
-
-        user_suc = current_user.sucursal_id or "CENTRAL"
-
-        if sale.sucursal_id != user_suc:
-
-            raise HTTPException(status_code=403, detail="Solo puedes confirmar pagos QR de tu propia sucursal")
-
-    if not sale.qr_info:
-
-        from app.domain.models.sale import QRInfo
-
-        sale.qr_info = QRInfo()
-
-        
-
-    sale.qr_info.banco = qr_data.banco
-
-    sale.qr_info.referencia = qr_data.referencia
-
-    sale.qr_info.monto_transferido = qr_data.monto_transferido
-
-    sale.qr_info.confirmado = True
-
-    sale.qr_info.confirmado_at = datetime.now(timezone.utc)
-
-    sale.qr_info.confirmado_por = current_user.full_name or current_user.username
-
-    
-
-    await sale.save()
-
-    
-
-    return sale
 
 @router.patch('/sales/{sale_id}/fecha')
 async def update_sale_date(request: Request, sale_id: str, payload: SaleDateUpdate, current_user: User = Depends(get_current_active_user)):

@@ -124,12 +124,12 @@ async def test_venta_a_credito_abono_y_anulacion_de_abono(escenario):
         str(cuenta.id), AbonoRequestIn(pagos=[{"metodo": "QR", "monto": 15}]), user
     )
     saldos = await _saldos(t)
-    assert saldos["1.1.2"] == D("25.00") and saldos["1.1.4"] == D("15.00")
+    assert saldos["1.1.2"] == D("25.00") and saldos["1.1.9"] == D("15.00")
 
     trans = await TransaccionCredito.find_one({"tenant_id": t, "tipo": "ABONO"})
     await CreditoService.anular_abono(str(trans.id), user, motivo="Error de digitación")
     saldos = await _saldos(t)
-    assert saldos["1.1.2"] == D("40.00") and "1.1.4" not in saldos
+    assert saldos["1.1.2"] == D("40.00") and "1.1.9" not in saldos
     # La salida de caja usa un subtipo válido (antes: EGRESO_OTROS → AttributeError).
     egreso = await CajaMovimiento.find_one({"tenant_id": t, "tipo": "EGRESO", "descripcion": {"$regex": "ANULACIÓN"}})
     assert egreso is not None and egreso.subtipo == "INGRESO_QR"

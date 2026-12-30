@@ -173,7 +173,7 @@ async def test_dos_canjes_simultaneos_no_gastan_los_mismos_sellos(ctx):
     errores = [r for r in resultados if isinstance(r, HTTPException)]
     assert len(ok) == 1 and len(errores) == 1 and errores[0].status_code == 400
     assert await CanjeMomentosTaboada.find({"tenant_id": ctx.tenant}).count() == 1
-    assert await _saldo(ctx.tenant, "1.1.4") == D("19.00")
+    assert await _saldo(ctx.tenant, "1.1.9") == D("19.00")
 
 
 async def test_canje_sin_stock_o_metodo_invalido_no_registra_nada(ctx):

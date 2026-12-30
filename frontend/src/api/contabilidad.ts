@@ -183,7 +183,8 @@ export interface AsientoManualIn {
 export type RolContable =
   | 'CAJA_EFECTIVO' | 'BANCO_QR' | 'TARJETAS_POR_COBRAR' | 'CXC_CLIENTES' | 'INVENTARIO'
   | 'CXP_PROVEEDORES' | 'VENTAS' | 'COSTO_VENTAS' | 'GASTOS_CAJA'
-  | 'INGRESOS_CAJA_POR_CLASIFICAR' | 'OTROS_INGRESOS';
+  | 'INGRESOS_CAJA_POR_CLASIFICAR' | 'OTROS_INGRESOS' | 'QR_POR_CONFIRMAR' | 'DIFERENCIAS_CAJA'
+  | 'COMISIONES_FINANCIERAS' | 'CAPITAL';
 
 export interface CambioConfigContable {
   fecha: string;
