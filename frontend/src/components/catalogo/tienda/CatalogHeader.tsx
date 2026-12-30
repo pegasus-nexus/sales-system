@@ -22,7 +22,7 @@ export default function CatalogHeader({ name, description, logo, banner, theme, 
         <header className="@container bg-white">
             {banner ? (
                 <div className="mx-auto max-w-6xl overflow-hidden bg-slate-100 @6xl:mt-6 @6xl:rounded-3xl">
-                    <img src={photoUrl(banner, 1800)} alt="" className="aspect-[3/1] w-full object-cover @2xl:aspect-[4/1]" />
+                    <img src={photoUrl(banner, 1800)} alt="" className="aspect-[3/1] w-full object-cover" />
                 </div>
             ) : (
                 <div
