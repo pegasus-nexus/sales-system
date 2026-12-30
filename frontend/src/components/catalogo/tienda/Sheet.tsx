@@ -6,16 +6,18 @@ interface Props {
     onClose: () => void;
     children: ReactNode;
     className?: string;
+    /** En formularios, false: un toque afuera o Escape no debe borrar lo escrito. */
+    dismissible?: boolean;
 }
 
 /** Hoja inferior en celular y ventana centrada en pantallas grandes. */
-export default function Sheet({ label, onClose, children, className = 'sm:max-w-lg' }: Props) {
+export default function Sheet({ label, onClose, children, className = 'sm:max-w-lg', dismissible = true }: Props) {
     const closeRef = useRef<HTMLButtonElement>(null);
-    const onCloseRef = useRef(onClose);
+    const onDismissRef = useRef<(() => void) | null>(null);
 
     useEffect(() => {
-        onCloseRef.current = onClose;
-    }, [onClose]);
+        onDismissRef.current = dismissible ? onClose : null;
+    }, [onClose, dismissible]);
 
     useEffect(() => {
         const previousFocus = document.activeElement as HTMLElement | null;
@@ -24,7 +26,7 @@ export default function Sheet({ label, onClose, children, className = 'sm:max-w-
         closeRef.current?.focus({ preventScroll: true });
         const onKeyDown = (event: KeyboardEvent) => {
             // La foto ampliada se cierra primero
-            if (event.key === 'Escape' && !document.querySelector('[data-lightbox]')) onCloseRef.current();
+            if (event.key === 'Escape' && !document.querySelector('[data-lightbox]')) onDismissRef.current?.();
         };
         window.addEventListener('keydown', onKeyDown);
         return () => {
@@ -37,7 +39,7 @@ export default function Sheet({ label, onClose, children, className = 'sm:max-w-
     return (
         <div
             className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-6"
-            onClick={(event) => event.target === event.currentTarget && onClose()}
+            onClick={(event) => event.target === event.currentTarget && dismissible && onClose()}
         >
             <div
                 role="dialog"

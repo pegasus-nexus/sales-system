@@ -20,14 +20,16 @@ export default function CatalogHeader({ name, description, logo, banner, theme, 
 
     return (
         <header className="@container bg-white">
-            <div
-                className="h-24 bg-cover bg-center @2xl:h-36"
-                style={{
-                    backgroundImage: banner
-                        ? `url("${photoUrl(banner, 1600)}")`
-                        : `linear-gradient(120deg, ${theme.primary}, ${theme.secondary})`,
-                }}
-            />
+            {banner ? (
+                <div className="mx-auto max-w-6xl overflow-hidden bg-slate-100 @6xl:mt-6 @6xl:rounded-3xl">
+                    <img src={photoUrl(banner, 1800)} alt="" className="aspect-[3/1] w-full object-cover @2xl:aspect-[4/1]" />
+                </div>
+            ) : (
+                <div
+                    className="h-24 @2xl:h-36"
+                    style={{ backgroundImage: `linear-gradient(120deg, ${theme.primary}, ${theme.secondary})` }}
+                />
+            )}
             <div className="mx-auto max-w-6xl px-4 pb-5 @2xl:px-6">
                 <div className="flex flex-wrap items-end gap-x-5 gap-y-3 @2xl:flex-nowrap">
                     <div className="-mt-12 flex h-24 min-w-24 shrink-0 items-center justify-center rounded-3xl bg-white p-2 shadow-md ring-1 ring-slate-900/5 @2xl:-mt-14 @2xl:h-32 @2xl:min-w-32">
