@@ -100,7 +100,11 @@ export default function PhoneCountryInput({
         }
     };
 
+    const digits = localNumber.replace(/\D/g, '');
+    const looksWrong = selectedCountry.code === 'BO' && digits.length > 0 && !/^[67]\d{7}$/.test(digits);
+
     return (
+        <>
         <div className={`flex rounded-xl border border-slate-300 bg-white shadow-xs overflow-hidden focus-within:ring-2 focus-within:ring-indigo-500 focus-within:border-indigo-500 transition-all ${className}`}>
             {/* Country Selector Dropdown */}
             <div className="relative flex items-center bg-slate-50 border-r border-slate-200">
@@ -133,5 +137,11 @@ export default function PhoneCountryInput({
                 className="w-full px-3 py-2.5 text-gray-900 bg-white placeholder-slate-400 text-xs sm:text-sm font-medium border-0 outline-none"
             />
         </div>
+        {looksWrong && (
+            <p role="status" className="mt-1 text-xs font-medium text-amber-700">
+                Revisa el número: los celulares de Bolivia tienen 8 dígitos y este tiene {digits.length}.
+            </p>
+        )}
+        </>
     );
 }

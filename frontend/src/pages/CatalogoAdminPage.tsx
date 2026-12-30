@@ -11,7 +11,6 @@ import {
     Check, 
     Palette, 
     Package, 
-    Upload, 
     Trash2, 
     Edit, 
     Loader2, 
@@ -29,13 +28,15 @@ import {
     getMyCatalogProducts, 
     updateMyCatalogConfig, 
     deleteCatalogProduct, 
-    updateCatalogProduct,
-    uploadCatalogImage 
+    updateCatalogProduct 
 } from '../api/catalogoApi';
 import type { CatalogoProducto } from '../api/catalogoApi';
 import CatalogoProductModal from '../components/catalogo/CatalogoProductModal';
+import CatalogLogoField from '../components/catalogo/CatalogLogoField';
 import CatalogSlugEditor from '../components/catalogo/CatalogSlugEditor';
 import PhoneCountryInput from '../components/catalogo/PhoneCountryInput';
+import PhotoLightbox from '../components/catalogo/tienda/PhotoLightbox';
+import { photoUrl } from '../utils/catalogImages';
 
 const COLOR_PRESETS = [
     { name: 'Índigo Moderno', primary: '#4f46e5', secondary: '#06b6d4' },
@@ -72,6 +73,7 @@ export default function CatalogoAdminPage() {
     const [activeTab, setActiveTab] = useState<'products' | 'branding'>('products');
     const [isProductModalOpen, setIsProductModalOpen] = useState(false);
     const [editingProduct, setEditingProduct] = useState<CatalogoProducto | null>(null);
+    const [zoomedProduct, setZoomedProduct] = useState<CatalogoProducto | null>(null);
     const [copiedLink, setCopiedLink] = useState(false);
 
     useEffect(() => {
@@ -96,7 +98,6 @@ export default function CatalogoAdminPage() {
     const [primaryColor, setPrimaryColor] = useState('#4f46e5');
     const [secondaryColor, setSecondaryColor] = useState('#06b6d4');
     const [logoUrl, setLogoUrl] = useState('');
-    const [isUploadingLogo, setIsUploadingLogo] = useState(false);
     const [isSavingBranding, setIsSavingBranding] = useState(false);
 
     // Cargar el formulario al inicio y tras guardar; cambiar el enlace no debe borrar lo que se está editando
@@ -123,22 +124,6 @@ export default function CatalogoAdminPage() {
         setCopiedLink(true);
         toast.success('¡Enlace copiado al portapapeles!');
         setTimeout(() => setCopiedLink(false), 2000);
-    };
-
-    const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-
-        setIsUploadingLogo(true);
-        try {
-            const url = await uploadCatalogImage(file);
-            setLogoUrl(url);
-            toast.success('Logotipo subido con éxito.');
-        } catch (err: unknown) {
-            toast.error(err instanceof Error ? err.message : 'Error al subir el logotipo.');
-        } finally {
-            setIsUploadingLogo(false);
-        }
     };
 
     const handleSaveBranding = async (e: React.FormEvent) => {
@@ -403,19 +388,29 @@ export default function CatalogoAdminPage() {
                                         }`}
                                     >
                                         {/* Thumbnail */}
-                                        <div className="w-20 h-20 rounded-xl bg-slate-100 overflow-hidden shrink-0 border border-slate-200">
-                                            {product.images?.[0] ? (
+                                        {product.images[0] ? (
+                                            <button
+                                                type="button"
+                                                onClick={() => setZoomedProduct(product)}
+                                                aria-label={`Ampliar foto de ${product.title}`}
+                                                className="relative w-20 h-20 rounded-xl overflow-hidden shrink-0 border border-slate-200 bg-white cursor-zoom-in"
+                                            >
                                                 <img
-                                                    src={product.images[0]}
-                                                    alt={product.title}
+                                                    src={photoUrl(product.images[0], 200)}
+                                                    alt=""
                                                     className="w-full h-full object-cover"
                                                 />
-                                            ) : (
-                                                <div className="w-full h-full flex items-center justify-center text-slate-300">
-                                                    <Store size={24} />
-                                                </div>
-                                            )}
-                                        </div>
+                                                {product.images.length > 1 && (
+                                                    <span className="absolute bottom-1 right-1 rounded-full bg-slate-900/80 px-1.5 text-[11px] font-semibold text-white">
+                                                        {product.images.length}
+                                                    </span>
+                                                )}
+                                            </button>
+                                        ) : (
+                                            <div className="w-20 h-20 rounded-xl bg-slate-100 shrink-0 border border-slate-200 flex items-center justify-center text-slate-300">
+                                                <Store size={24} />
+                                            </div>
+                                        )}
 
                                         {/* Info */}
                                         <div className="flex-1 min-w-0 flex flex-col justify-between">
@@ -506,37 +501,15 @@ export default function CatalogoAdminPage() {
                         </div>
 
                         <form onSubmit={handleSaveBranding} className="space-y-5">
-                            {/* Logo */}
-                            <div>
-                                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
-                                    Logotipo del Negocio
-                                </label>
-                                <div className="flex items-center gap-4">
-                                    <div className="w-20 h-20 rounded-2xl bg-slate-100 border border-slate-200 overflow-hidden flex items-center justify-center shrink-0">
-                                        {logoUrl ? (
-                                            <img src={logoUrl} alt="Logo" className="w-full h-full object-cover" />
-                                        ) : (
-                                            <Store size={32} className="text-slate-300" />
-                                        )}
-                                    </div>
-                                    <div className="space-y-1.5">
-                                        <label className="inline-flex items-center gap-2 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer transition-colors shadow-xs">
-                                            <Upload size={14} />
-                                            <span>{logoUrl ? 'Cambiar Logotipo' : 'Subir Logotipo'}</span>
-                                            <input
-                                                type="file"
-                                                accept="image/*"
-                                                onChange={handleLogoUpload}
-                                                disabled={isUploadingLogo}
-                                                className="hidden"
-                                            />
-                                        </label>
-                                        <p className="text-[11px] text-slate-500">
-                                            PNG o JPG recomendado para mejor visualización.
-                                        </p>
-                                    </div>
-                                </div>
-                            </div>
+                            <CatalogLogoField
+                                logoUrl={logoUrl}
+                                onChange={setLogoUrl}
+                                businessName={businessName}
+                                description={description}
+                                bannerUrl={config?.banner_url}
+                                primaryColor={primaryColor}
+                                secondaryColor={secondaryColor}
+                            />
 
                             {/* Business Name & Slug */}
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -682,6 +655,14 @@ export default function CatalogoAdminPage() {
                 featuredCount={featuredCount}
                 currencySymbol={config?.currency_symbol || 'Bs.'}
             />
+
+            {zoomedProduct && (
+                <PhotoLightbox
+                    images={zoomedProduct.images}
+                    title={zoomedProduct.title}
+                    onClose={() => setZoomedProduct(null)}
+                />
+            )}
         </div>
     );
 }
