@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { X, Upload, Loader2, Sparkles, Image as ImageIcon } from 'lucide-react';
+import { X, Loader2, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { MAX_FEATURED_PRODUCTS, uploadCatalogImage } from '../../api/catalogoApi';
 import type { 
@@ -7,6 +7,8 @@ import type {
     CatalogoProductoCreate, 
     CatalogoProductoUpdate 
 } from '../../api/catalogoApi';
+import { squarePhoto } from '../../utils/catalogImages';
+import CatalogPhotosField, { type CatalogPhoto } from './CatalogPhotosField';
 
 interface Props {
     isOpen: boolean;
@@ -30,11 +32,10 @@ export default function CatalogoProductModal({
     const [description, setDescription] = useState('');
     const [price, setPrice] = useState<string>('');
     const [category, setCategory] = useState('General');
-    const [imageUrl, setImageUrl] = useState('');
+    const [photos, setPhotos] = useState<CatalogPhoto[]>([]);
     const [isAvailable, setIsAvailable] = useState(true);
     const [isFeatured, setIsFeatured] = useState(false);
 
-    const [isUploading, setIsUploading] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
 
     useEffect(() => {
@@ -43,7 +44,7 @@ export default function CatalogoProductModal({
             setDescription(productToEdit.description || '');
             setPrice(productToEdit.price.toString());
             setCategory(productToEdit.category || 'General');
-            setImageUrl(productToEdit.images?.[0] || '');
+            setPhotos(productToEdit.images.map((url) => ({ id: url, preview: url, fit: 'cover' })));
             setIsAvailable(productToEdit.is_available);
             setIsFeatured(productToEdit.is_featured);
         } else {
@@ -51,7 +52,7 @@ export default function CatalogoProductModal({
             setDescription('');
             setPrice('');
             setCategory('General');
-            setImageUrl('');
+            setPhotos([]);
             setIsAvailable(true);
             setIsFeatured(false);
         }
@@ -61,20 +62,17 @@ export default function CatalogoProductModal({
 
     const isFeaturedFull = featuredCount >= MAX_FEATURED_PRODUCTS && !productToEdit?.is_featured;
 
-    const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-
-        setIsUploading(true);
-        try {
-            const url = await uploadCatalogImage(file);
-            setImageUrl(url);
-            toast.success('Foto subida con éxito');
-        } catch (err: unknown) {
-            toast.error(err instanceof Error ? err.message : 'Error al subir la imagen.');
-        } finally {
-            setIsUploading(false);
+    /** Sube las fotos nuevas y las conserva como subidas, para no repetirlas si falla el guardado. */
+    const uploadPhotos = async (): Promise<string[]> => {
+        const current = [...photos];
+        for (const [index, photo] of current.entries()) {
+            if (!photo.file) continue;
+            const url = await uploadCatalogImage(await squarePhoto(photo.file, photo.fit));
+            URL.revokeObjectURL(photo.preview);
+            current[index] = { id: url, preview: url, fit: 'cover' };
+            setPhotos([...current]);
         }
+        return current.map((photo) => photo.preview);
     };
 
     const handleSubmit = async (e: React.FormEvent) => {
@@ -88,6 +86,7 @@ export default function CatalogoProductModal({
         setIsSaving(true);
         try {
             const { createCatalogProduct, updateCatalogProduct } = await import('../../api/catalogoApi');
+            const images = await uploadPhotos();
 
             if (productToEdit) {
                 const updateData: CatalogoProductoUpdate = {
@@ -95,7 +94,7 @@ export default function CatalogoProductModal({
                     description: description.trim(),
                     price: numPrice,
                     category: category.trim() || 'General',
-                    images: imageUrl ? [imageUrl] : [],
+                    images,
                     is_available: isAvailable,
                     is_featured: isFeatured,
                 };
@@ -108,7 +107,7 @@ export default function CatalogoProductModal({
                     price: numPrice,
                     currency_symbol: currencySymbol,
                     category: category.trim() || 'General',
-                    images: imageUrl ? [imageUrl] : [],
+                    images,
                     is_available: isAvailable,
                     is_featured: isFeatured,
                 };
@@ -149,51 +148,18 @@ export default function CatalogoProductModal({
 
                 {/* Form Body */}
                 <form onSubmit={handleSubmit} className="p-4 sm:p-5 overflow-y-auto space-y-4 flex-1">
-                    {/* Image Preview & Upload */}
+                    {/* Photos */}
                     <div>
-                        <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                            Foto del Producto
-                        </label>
-                        <div className="flex items-center gap-4">
-                            <div className="w-24 h-24 rounded-2xl bg-slate-100 border border-slate-200 overflow-hidden shrink-0 flex items-center justify-center relative">
-                                {imageUrl ? (
-                                    <img src={imageUrl} alt="Preview" className="w-full h-full object-cover" />
-                                ) : (
-                                    <ImageIcon size={32} className="text-slate-400" />
-                                )}
-                                {isUploading && (
-                                    <div className="absolute inset-0 bg-black/40 flex items-center justify-center text-white">
-                                        <Loader2 size={24} className="animate-spin" />
-                                    </div>
-                                )}
-                            </div>
-
-                            <div className="flex-1 space-y-2">
-                                <label className="inline-flex items-center gap-2 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer transition-colors shadow-xs">
-                                    <Upload size={14} />
-                                    <span>{imageUrl ? 'Cambiar Foto' : 'Subir Foto'}</span>
-                                    <input
-                                        type="file"
-                                        accept="image/*"
-                                        onChange={handleFileChange}
-                                        disabled={isUploading}
-                                        className="hidden"
-                                    />
-                                </label>
-                                {imageUrl && (
-                                    <button
-                                        type="button"
-                                        onClick={() => setImageUrl('')}
-                                        className="block text-xs text-rose-600 hover:underline font-semibold"
-                                    >
-                                        Quitar foto
-                                    </button>
-                                )}
-                                <p className="text-[11px] text-slate-500">
-                                    JPG o PNG. Se optimiza automáticamente en la nube.
-                                </p>
-                            </div>
-                        </div>
+                        <p className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                            Fotos del Producto
+                        </p>
+                        <CatalogPhotosField
+                            photos={photos}
+                            onChange={setPhotos}
+                            title={title}
+                            priceLabel={`${productToEdit?.currency_symbol || currencySymbol} ${(parseFloat(price) || 0).toFixed(2)}`}
+                            disabled={isSaving}
+                        />
                     </div>
 
                     {/* Title */}
@@ -299,11 +265,11 @@ export default function CatalogoProductModal({
                         </button>
                         <button
                             type="submit"
-                            disabled={isSaving || isUploading}
+                            disabled={isSaving}
                             className="py-2.5 px-5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-md shadow-indigo-600/20 flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50"
                         >
                             {isSaving && <Loader2 size={14} className="animate-spin" />}
-                            <span>{productToEdit ? 'Guardar Cambios' : 'Crear Producto'}</span>
+                            <span>{isSaving ? 'Guardando...' : productToEdit ? 'Guardar Cambios' : 'Crear Producto'}</span>
                         </button>
                     </div>
                 </form>

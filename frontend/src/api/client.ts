@@ -126,8 +126,10 @@ export async function client<T>(
 
     if (response.status === 401) {
         useAuthStore.getState().logout();
+        // El catálogo público se ve sin cuenta: una sesión vencida no debe sacar a nadie de ahí
+        if (window.location.pathname.startsWith('/c/')) throw new Error('Sesión expirada');
         toast.error('Tu sesión expiró. Volvé a iniciar sesión.');
-        const isCatalogRoute = window.location.pathname.startsWith('/catalogo') || window.location.pathname.startsWith('/c/');
+        const isCatalogRoute = window.location.pathname.startsWith('/catalogo');
         if (isCatalogRoute) {
             window.location.href = '/catalogo/auth?mode=login';
         } else {
