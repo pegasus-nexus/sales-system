@@ -131,8 +131,8 @@ export default function CatalogoAdminPage() {
             const url = await uploadCatalogImage(file);
             setLogoUrl(url);
             toast.success('Logotipo subido con éxito.');
-        } catch {
-            toast.error('Error al subir el logotipo.');
+        } catch (err: unknown) {
+            toast.error(err instanceof Error ? err.message : 'Error al subir el logotipo.');
         } finally {
             setIsUploadingLogo(false);
         }
@@ -144,7 +144,7 @@ export default function CatalogoAdminPage() {
         try {
             await updateMyCatalogConfig({
                 business_name: businessName.trim(),
-                description: description.trim() || undefined,
+                description: description.trim(),
                 whatsapp_number: whatsapp.trim(),
                 primary_color: primaryColor,
                 secondary_color: secondaryColor,
@@ -255,6 +255,8 @@ export default function CatalogoAdminPage() {
                             type="button"
                             onClick={() => {
                                 logout();
+                                // Evita mostrar los datos de esta cuenta a la próxima que inicie sesión
+                                queryClient.clear();
                                 navigate('/catalogo/auth?mode=login');
                             }}
                             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 hover:bg-rose-50 hover:border-rose-200 text-slate-600 hover:text-rose-600 text-xs font-bold transition-colors cursor-pointer"

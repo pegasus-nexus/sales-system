@@ -26,6 +26,11 @@ class ICatalogoConfigRepository(ABC):
     async def is_slug_available(self, slug: str, exclude_tenant_id: Optional[str] = None) -> bool:
         pass
 
+    @abstractmethod
+    async def list_active(self) -> List[Dict[str, Any]]:
+        """Todos los catálogos activos de la plataforma (solo para vistas de superadmin)."""
+        pass
+
 
 class ICatalogoProductoRepository(ABC):
     """
@@ -37,6 +42,11 @@ class ICatalogoProductoRepository(ABC):
 
     @abstractmethod
     async def list_by_tenant(self, tenant_id: str, only_available: bool = False) -> List[Dict[str, Any]]:
+        pass
+
+    @abstractmethod
+    async def count_by_tenant(self, tenant_id: str) -> int:
+        """Cuenta los productos no eliminados (incluye los pausados)."""
         pass
 
     @abstractmethod
@@ -59,6 +69,11 @@ class ICatalogoAuthRepository(ABC):
     """
     @abstractmethod
     async def find_user_by_email(self, email: str) -> Optional[Dict[str, Any]]:
+        pass
+
+    @abstractmethod
+    async def get_tenant(self, tenant_id: str) -> Optional[Dict[str, Any]]:
+        """Devuelve la empresa aunque esté archivada (is_active=False), o None si no existe."""
         pass
 
     @abstractmethod

@@ -58,6 +58,10 @@ class MongoCatalogoConfigRepository(ICatalogoConfigRepository):
         existing = await CatalogoConfig.find_one(query)
         return existing is None
 
+    async def list_active(self) -> List[Dict[str, Any]]:
+        docs = await CatalogoConfig.find({"is_active": {"$ne": False}}).to_list()
+        return [_doc_to_dict(d) for d in docs]
+
 
 class MongoCatalogoProductoRepository(ICatalogoProductoRepository):
     async def get_by_id(self, product_id: str, tenant_id: str) -> Optional[Dict[str, Any]]:
@@ -76,6 +80,11 @@ class MongoCatalogoProductoRepository(ICatalogoProductoRepository):
             query["is_available"] = True
         docs = await CatalogoProducto.find(query).sort([("order", 1), ("created_at", -1)]).to_list()
         return [_doc_to_dict(d) for d in docs]
+
+    async def count_by_tenant(self, tenant_id: str) -> int:
+        return await CatalogoProducto.find(
+            {"tenant_id": tenant_id, "is_active": {"$ne": False}}
+        ).count()
 
     async def create(self, product_data: Dict[str, Any]) -> Dict[str, Any]:
         product = CatalogoProducto(**product_data)
@@ -126,6 +135,12 @@ class MongoCatalogoAuthRepository(ICatalogoAuthRepository):
             "is_active": {"$ne": False}
         })
         return _doc_to_dict(user) if user else None
+
+    async def get_tenant(self, tenant_id: str) -> Optional[Dict[str, Any]]:
+        if not ObjectId.is_valid(tenant_id):
+            return None
+        tenant = await Tenant.find_one({"_id": ObjectId(tenant_id)})
+        return _doc_to_dict(tenant) if tenant else None
 
     async def create_tenant(self, name: str, slug: str) -> Dict[str, Any]:
         tenant = Tenant(
