@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { ConnectionError } from '../../api/client';
 import { MAX_FEATURED_PRODUCTS, uploadCatalogImage } from '../../api/catalogoApi';
 import type { 
     CatalogoProducto, 
@@ -23,6 +24,8 @@ interface Props {
     /** Categorías ya usadas, para sugerirlas */
     categories?: string[];
 }
+
+const CONNECTION_TOAST = 'catalog-product-connection';
 
 export default function CatalogoProductModal({
     isOpen,
@@ -120,9 +123,18 @@ export default function CatalogoProductModal({
                 toast.success('Producto creado y visible en tu catálogo');
             }
 
+            toast.dismiss(CONNECTION_TOAST);
             onSaved();
             onClose();
         } catch (err: unknown) {
+            if (err instanceof ConnectionError) {
+                toast.error('Se cortó la conexión y no pudimos confirmar el guardado.', {
+                    description: `Tus datos y fotos siguen aquí. Revisa tu internet y toca "${productToEdit ? 'Guardar cambios' : 'Agregar producto'}" otra vez.`,
+                    duration: 10000,
+                    id: CONNECTION_TOAST,
+                });
+                return;
+            }
             const msg = err instanceof Error ? err.message : 'Error al guardar producto';
             toast.error(msg);
         } finally {

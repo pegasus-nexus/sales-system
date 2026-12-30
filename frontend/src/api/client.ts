@@ -3,6 +3,16 @@ import { useAuthStore } from '../store/authStore';
 
 interface ClientConfig extends Omit<RequestInit, 'body'> {
     body?: unknown;
+    /** La pantalla avisa por su cuenta si se corta la conexión: no se abre el modal de error del servidor. */
+    handlesConnectionError?: boolean;
+}
+
+/** La petición no obtuvo respuesta. No se sabe si el servidor llegó a procesarla. */
+export class ConnectionError extends Error {
+    constructor() {
+        super('Se cortó la conexión. Revisa tu internet e inténtalo otra vez.');
+        this.name = 'ConnectionError';
+    }
 }
 
 const isProductionUrl = window.location.hostname.includes('vercel.app') 
@@ -86,7 +96,7 @@ function displayError(message: string, statusCode: number, retryFn?: () => void)
 
 export async function client<T>(
     endpoint: string,
-    { body, ...customConfig }: ClientConfig = {}
+    { body, handlesConnectionError = false, ...customConfig }: ClientConfig = {}
 ): Promise<T> {
     const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
     // Con FormData el navegador pone el Content-Type (multipart con boundary).
@@ -114,6 +124,7 @@ export async function client<T>(
         if (err instanceof Error && err.name === 'AbortError') {
             throw err;
         }
+        if (handlesConnectionError) throw new ConnectionError();
         // Error de red (sin conexión, servidor caído)
         window.dispatchEvent(new CustomEvent('api:critical-error', {
             detail: {

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
+import { ConnectionError } from '../api/client';
 import { updateMyCatalogConfig, type CatalogoConfig } from '../api/catalogoApi';
 
 export interface CatalogBranding {
@@ -24,6 +25,8 @@ function saved(config?: CatalogoConfig): CatalogBranding {
         banner_url: config?.banner_url ?? '',
     };
 }
+
+const CONNECTION_TOAST = 'catalog-branding-connection';
 
 /** Guarda aparte solo lo editado: cambiar el enlace o de pestaña no borra lo que se está escribiendo. */
 export function useCatalogBranding(config?: CatalogoConfig) {
@@ -53,9 +56,17 @@ export function useCatalogBranding(config?: CatalogoConfig) {
             });
             queryClient.setQueryData(['my-catalog-config'], updated);
             setEdits({});
+            toast.dismiss(CONNECTION_TOAST);
             toast.success('Cambios publicados en tu tienda');
-        } catch {
-            // El cliente HTTP ya muestra el motivo
+        } catch (err: unknown) {
+            // Los demás errores ya los muestra el cliente HTTP
+            if (err instanceof ConnectionError) {
+                toast.error('Se cortó la conexión y no pudimos confirmar la publicación.', {
+                    description: 'Tus cambios siguen aquí. Revisa tu internet y toca "Publicar cambios" otra vez.',
+                    duration: 10000,
+                    id: CONNECTION_TOAST,
+                });
+            }
         } finally {
             setIsSaving(false);
         }
