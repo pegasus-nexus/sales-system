@@ -1,6 +1,6 @@
 import html
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import HTMLResponse
 
 from app.application.services.catalogo_service import CatalogoService
@@ -14,6 +14,8 @@ from app.domain.schemas.catalogo import (
     CatalogoProductoOut,
     CatalogoProductoUpdate,
     CatalogoRegisterRequest,
+    CatalogoSlugCheckOut,
+    CatalogoSlugUpdate,
     PublicCatalogoResponse,
 )
 from app.infrastructure.auth import get_current_active_user
@@ -172,6 +174,30 @@ async def update_my_catalog_config(
     Actualiza colores, logo, teléfono de WhatsApp o slug del catálogo.
     """
     return await service.update_tenant_config(current_user.tenant_id, updates)
+
+
+@router.get("/slug/check", response_model=CatalogoSlugCheckOut)
+async def check_my_slug(
+    text: str = Query(..., min_length=1, max_length=100),
+    current_user: User = Depends(get_current_active_user),
+    service: CatalogoService = Depends(get_catalogo_service)
+):
+    """
+    Convierte un texto en enlace, indica si está libre para este comercio y propone una alternativa.
+    """
+    return await service.check_slug(current_user.tenant_id, text)
+
+
+@router.put("/slug", response_model=CatalogoConfigOut)
+async def change_my_slug(
+    data: CatalogoSlugUpdate,
+    current_user: User = Depends(get_current_active_user),
+    service: CatalogoService = Depends(get_catalogo_service)
+):
+    """
+    Cambia el enlace público del catálogo. El anterior sigue funcionando.
+    """
+    return await service.change_slug(current_user.tenant_id, data.slug)
 
 
 @router.get("/productos", response_model=list[CatalogoProductoOut])

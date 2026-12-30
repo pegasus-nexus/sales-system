@@ -2,7 +2,7 @@ import re
 import secrets
 import unicodedata
 from typing import Optional, List, Dict, Any
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException, status
 from google.oauth2 import id_token
 from google.auth.transport import requests as google_requests
@@ -18,6 +18,7 @@ from app.domain.schemas.catalogo import (
     CatalogoAuthResponse,
     CatalogoConfigUpdate,
     CatalogoConfigOut,
+    CatalogoSlugCheckOut,
     CatalogoProductoCreate,
     CatalogoProductoUpdate,
     CatalogoProductoOut,
@@ -36,6 +37,10 @@ from app.infrastructure.core.config import settings
 # Límites del plan gratuito. Los planes de pago no tienen estos topes.
 FREE_MAX_PRODUCTS = 50
 FREE_MAX_IMAGE_MB = 5
+FREE_SLUG_CHANGE_DAYS = 30
+
+SLUG_MIN_LENGTH = 3
+SLUG_MAX_LENGTH = 60
 
 
 def normalize_catalog_phone(phone: Optional[str]) -> str:
@@ -252,29 +257,82 @@ class CatalogoService:
                 "currency_symbol": "Bs.",
                 "is_active": True
             })
-        return CatalogoConfigOut(**config)
+        return await self._owner_config(config)
+
+    async def _slug_change_available_at(self, config: Dict[str, Any]) -> Optional[datetime]:
+        """Fecha desde la que se puede volver a cambiar el enlace, o None si ya se puede."""
+        changed_at = config.get("slug_changed_at")
+        if not changed_at or not await self._is_free_plan(config["tenant_id"]):
+            return None
+        if changed_at.tzinfo is None:
+            changed_at = changed_at.replace(tzinfo=timezone.utc)
+        available_at = changed_at + timedelta(days=FREE_SLUG_CHANGE_DAYS)
+        return available_at if available_at > datetime.now(timezone.utc) else None
+
+    async def _owner_config(self, config: Dict[str, Any]) -> CatalogoConfigOut:
+        return CatalogoConfigOut(
+            **config, slug_change_available_at=await self._slug_change_available_at(config)
+        )
+
+    async def check_slug(self, tenant_id: str, text: str) -> CatalogoSlugCheckOut:
+        """Normaliza el texto como enlace y, si está ocupado, propone uno libre."""
+        slug = slugify(text)[:SLUG_MAX_LENGTH].strip("-")
+        if len(slug) < SLUG_MIN_LENGTH:
+            slug = f"cat-{slug}"
+        if await self.config_repo.is_slug_available(slug, exclude_tenant_id=tenant_id):
+            return CatalogoSlugCheckOut(slug=slug, available=True)
+
+        base = slug[:SLUG_MAX_LENGTH - 5].strip("-")
+        candidates = [f"{base}-{n}" for n in range(2, 10)] + [f"{base}-{secrets.token_hex(2)}"]
+        for candidate in candidates:
+            if await self.config_repo.is_slug_available(candidate, exclude_tenant_id=tenant_id):
+                return CatalogoSlugCheckOut(slug=slug, available=False, suggestion=candidate)
+        return CatalogoSlugCheckOut(slug=slug, available=False)
+
+    async def change_slug(self, tenant_id: str, text: str) -> CatalogoConfigOut:
+        """Cambia el enlace público. El anterior sigue funcionando y queda reservado."""
+        config = await self.config_repo.get_by_tenant_id(tenant_id)
+        if not config:
+            raise HTTPException(status_code=404, detail="Configuración no encontrada.")
+
+        check = await self.check_slug(tenant_id, text)
+        if check.slug == config["slug"]:
+            return await self._owner_config(config)
+
+        available_at = await self._slug_change_available_at(config)
+        if available_at:
+            days = max(1, (available_at - datetime.now(timezone.utc)).days + 1)
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    f"El plan gratuito permite cambiar el enlace una vez cada {FREE_SLUG_CHANGE_DAYS} días. "
+                    f"Podrás cambiarlo en {days} {'día' if days == 1 else 'días'}."
+                )
+            )
+
+        updated = None
+        if check.available:
+            updated = await self.config_repo.change_slug(tenant_id, config["slug"], check.slug)
+        if not updated:
+            hint = f" Prueba con '{check.suggestion}'." if check.suggestion else ""
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"El enlace '{check.slug}' ya está en uso.{hint}"
+            )
+        return await self._owner_config(updated)
 
     async def update_tenant_config(self, tenant_id: str, updates: CatalogoConfigUpdate) -> CatalogoConfigOut:
         dump = updates.model_dump(exclude_unset=True)
         if "whatsapp_number" in dump:
             dump["whatsapp_number"] = normalize_catalog_phone(dump["whatsapp_number"])
         
-        # En la versión gratuita actual, el slug es inmutable (se habilitará en planes de pago)
+        # El enlace solo cambia por change_slug, que conserva el anterior y aplica el límite
         dump.pop("slug", None)
-        if "slug" in dump and dump["slug"]:
-            clean_slug = slugify(dump["slug"])
-            is_avail = await self.config_repo.is_slug_available(clean_slug, exclude_tenant_id=tenant_id)
-            if not is_avail:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"El enlace personalizado '{clean_slug}' ya está en uso por otro negocio."
-                )
-            dump["slug"] = clean_slug
 
         updated = await self.config_repo.update(tenant_id, dump)
         if not updated:
             raise HTTPException(status_code=404, detail="Configuración no encontrada.")
-        return CatalogoConfigOut(**updated)
+        return await self._owner_config(updated)
 
     async def get_public_catalog(self, slug: str) -> PublicCatalogoResponse:
         config = await self.config_repo.get_by_slug(slug)

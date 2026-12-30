@@ -24,6 +24,15 @@ class ICatalogoConfigRepository(ABC):
 
     @abstractmethod
     async def is_slug_available(self, slug: str, exclude_tenant_id: Optional[str] = None) -> bool:
+        """Un enlace está ocupado si algún catálogo lo usa hoy o lo usó antes."""
+        pass
+
+    @abstractmethod
+    async def change_slug(self, tenant_id: str, current_slug: str, new_slug: str) -> Optional[Dict[str, Any]]:
+        """
+        Cambia el enlace y conserva el anterior en una sola operación atómica.
+        Devuelve None si el enlace actual ya cambió o si otro catálogo ganó el nuevo.
+        """
         pass
 
     @abstractmethod

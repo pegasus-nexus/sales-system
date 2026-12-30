@@ -44,6 +44,14 @@ export interface CatalogoConfig {
     is_active: boolean;
     created_at: string;
     updated_at: string;
+    /** Si tiene fecha, el enlace no se puede cambiar hasta entonces. */
+    slug_change_available_at?: string | null;
+}
+
+export interface CatalogoSlugCheck {
+    slug: string;
+    available: boolean;
+    suggestion?: string | null;
 }
 
 export interface CatalogoProducto {
@@ -143,6 +151,19 @@ export async function updateMyCatalogConfig(data: Partial<CatalogoConfig>): Prom
     return client<CatalogoConfig>('/catalogo/config', {
         method: 'PUT',
         body: data,
+    });
+}
+
+export async function checkMyCatalogSlug(text: string): Promise<CatalogoSlugCheck> {
+    return client<CatalogoSlugCheck>(`/catalogo/slug/check?text=${encodeURIComponent(text)}`, {
+        method: 'GET',
+    });
+}
+
+export async function changeMyCatalogSlug(slug: string): Promise<CatalogoConfig> {
+    return client<CatalogoConfig>('/catalogo/slug', {
+        method: 'PUT',
+        body: { slug },
     });
 }
 

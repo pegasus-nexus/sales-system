@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect } from 'react';
-import { useParams, Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useParams, useNavigate, Link } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { 
     ShoppingBag, 
     Search, 
@@ -26,6 +26,8 @@ interface CartItem {
 
 export default function PublicCatalogoPage() {
     const { slug } = useParams<{ slug: string }>();
+    const navigate = useNavigate();
+    const queryClient = useQueryClient();
 
     // Cart State
     const [cart, setCart] = useState<CartItem[]>([]);
@@ -51,6 +53,13 @@ export default function PublicCatalogoPage() {
 
     const config = data?.config;
     const products = data?.products || [];
+
+    // Si entraron por un enlace anterior del negocio, mostrar el actual sin recargar
+    useEffect(() => {
+        if (!data || !slug || data.config.slug === slug) return;
+        queryClient.setQueryData(['public-catalog', data.config.slug], data);
+        navigate(`/c/${data.config.slug}${window.location.search}`, { replace: true });
+    }, [data, slug, navigate, queryClient]);
 
     // Dynamically update page title, favicon and meta tags with merchant branding
     useEffect(() => {
