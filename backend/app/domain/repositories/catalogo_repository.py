@@ -15,7 +15,8 @@ class ICatalogoConfigRepository(ABC):
         pass
 
     @abstractmethod
-    async def create(self, config_data: Dict[str, Any]) -> Dict[str, Any]:
+    async def create(self, config_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Crea el catálogo. Devuelve None si otro ya tiene ese enlace."""
         pass
 
     @abstractmethod
