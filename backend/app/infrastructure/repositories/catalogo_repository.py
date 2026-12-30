@@ -114,6 +114,11 @@ class MongoCatalogoProductoRepository(ICatalogoProductoRepository):
             {"tenant_id": tenant_id, "is_active": {"$ne": False}}
         ).count()
 
+    async def count_featured(self, tenant_id: str) -> int:
+        return await CatalogoProducto.find(
+            {"tenant_id": tenant_id, "is_featured": True, "is_active": {"$ne": False}}
+        ).count()
+
     async def create(self, product_data: Dict[str, Any]) -> Dict[str, Any]:
         product = CatalogoProducto(**product_data)
         await product.insert()
