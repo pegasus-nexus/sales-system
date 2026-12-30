@@ -112,7 +112,7 @@ export default function PhoneCountryInput({
                     value={selectedCountry.code}
                     onChange={handleCountryChange}
                     disabled={disabled}
-                    className="h-full pl-2.5 pr-6 py-2.5 bg-slate-50 text-gray-900 text-xs sm:text-sm font-semibold border-0 outline-none cursor-pointer appearance-none"
+                    className="h-full pl-2.5 pr-6 py-2.5 bg-slate-50 text-gray-900 text-base sm:text-sm font-semibold border-0 outline-none cursor-pointer appearance-none"
                     aria-label="Seleccionar país y código de área"
                 >
                     {COUNTRY_CODES.map((country) => (
@@ -129,17 +129,20 @@ export default function PhoneCountryInput({
             {/* Local Number Input */}
             <input
                 type="tel"
+                inputMode="tel"
                 value={localNumber}
                 onChange={handleNumberChange}
                 placeholder={placeholder || selectedCountry.placeholder}
                 required={required}
                 disabled={disabled}
-                className="w-full px-3 py-2.5 text-gray-900 bg-white placeholder-slate-400 text-xs sm:text-sm font-medium border-0 outline-none"
+                className="w-full px-3 py-2.5 text-gray-900 bg-white placeholder-slate-500 text-base sm:text-sm font-medium border-0 outline-none"
             />
         </div>
         {looksWrong && (
             <p role="status" className="mt-1 text-xs font-medium text-amber-700">
-                Revisa el número: los celulares de Bolivia tienen 8 dígitos y este tiene {digits.length}.
+                {digits.length === 8
+                    ? 'Revisa el número: los celulares de Bolivia empiezan con 6 o 7.'
+                    : `Revisa el número: los celulares de Bolivia tienen 8 dígitos y este tiene ${digits.length}.`}
             </p>
         )}
         </>

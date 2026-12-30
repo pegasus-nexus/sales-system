@@ -11,6 +11,17 @@ function cleanPhone(raw: string): string {
     return /^[67]\d{7}$/.test(digits) ? `591${digits}` : digits;
 }
 
+/** Motivo por el que los pedidos no llegarían a este número, o null si parece correcto. */
+export function phoneProblem(phone?: string | null): string | null {
+    const digits = (phone ?? '').replace(/\D/g, '');
+    if (!digits) return 'Falta tu número de WhatsApp: tus clientes no pueden enviarte pedidos.';
+    const local = phone?.trim().startsWith('+591') ? digits.slice(3) : null;
+    if (local !== null && !/^[67]\d{7}$/.test(local)) {
+        return `Tu WhatsApp parece mal escrito: los celulares de Bolivia tienen 8 dígitos, empiezan con 6 o 7 y el tuyo es ${local}.`;
+    }
+    return null;
+}
+
 export function whatsAppUrl(phone: string, text: string): string {
     return `https://wa.me/${cleanPhone(phone)}?text=${encodeURIComponent(text)}`;
 }

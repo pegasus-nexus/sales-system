@@ -3,6 +3,8 @@
 export type PhotoFit = 'cover' | 'contain';
 
 const PHOTO_SIZE = 1080;
+const BANNER_WIDTH = 1800;
+export const BANNER_RATIO = 3;
 
 function transformed(url: string, transformation: string): string {
     return url.includes('res.cloudinary.com') ? url.replace('/upload/', `/upload/${transformation}/`) : url;
@@ -34,15 +36,46 @@ export async function squarePhoto(file: File, fit: PhotoFit): Promise<File> {
     const width = bitmap.width * scale;
     const height = bitmap.height * scale;
 
+    return drawJpeg(file, bitmap, { width: size, height: size }, {
+        x: (size - width) / 2,
+        y: (size - height) / 2,
+        width,
+        height,
+    });
+}
+
+/** Recorta el banner a 3:1. `position` (0 a 100) elige qué parte se conserva. */
+export async function cropBanner(file: File, position: number): Promise<File> {
+    const bitmap = await createImageBitmap(file);
+    const cropWidth = Math.min(bitmap.width, bitmap.height * BANNER_RATIO);
+    const canvasWidth = Math.round(Math.min(BANNER_WIDTH, cropWidth));
+    const canvasHeight = Math.round(canvasWidth / BANNER_RATIO);
+    const scale = canvasWidth / cropWidth;
+    const width = bitmap.width * scale;
+    const height = bitmap.height * scale;
+    return drawJpeg(file, bitmap, { width: canvasWidth, height: canvasHeight }, {
+        x: ((canvasWidth - width) * position) / 100,
+        y: ((canvasHeight - height) * position) / 100,
+        width,
+        height,
+    });
+}
+
+async function drawJpeg(
+    file: File,
+    bitmap: ImageBitmap,
+    size: { width: number; height: number },
+    target: { x: number; y: number; width: number; height: number }
+): Promise<File> {
     const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
+    canvas.width = size.width;
+    canvas.height = size.height;
     const context = canvas.getContext('2d');
     if (!context) throw new Error('Tu navegador no pudo preparar la foto.');
     context.fillStyle = '#ffffff';
-    context.fillRect(0, 0, size, size);
+    context.fillRect(0, 0, size.width, size.height);
     context.imageSmoothingQuality = 'high';
-    context.drawImage(bitmap, (size - width) / 2, (size - height) / 2, width, height);
+    context.drawImage(bitmap, target.x, target.y, target.width, target.height);
     bitmap.close();
 
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));

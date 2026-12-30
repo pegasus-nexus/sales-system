@@ -61,8 +61,8 @@ export default function CatalogSlugEditor({ config }: Props) {
     return (
         <div>
             <div className="flex items-center justify-between mb-1">
-                <label htmlFor="catalog-slug" className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                    Enlace de tu Catálogo
+                <label htmlFor="catalog-slug" className="block text-sm font-medium text-slate-700">
+                    Enlace de tu tienda
                 </label>
                 {!isEditing && !lockedUntil && (
                     <button
@@ -71,7 +71,7 @@ export default function CatalogSlugEditor({ config }: Props) {
                             setText(config.slug);
                             setIsEditing(true);
                         }}
-                        className="inline-flex items-center gap-1 text-xs font-bold text-indigo-600 hover:text-indigo-800 cursor-pointer"
+                        className="inline-flex items-center min-h-11 -my-2.5 gap-1 px-1 text-sm font-semibold text-indigo-600 hover:text-indigo-800 cursor-pointer"
                     >
                         <Pencil size={12} />
                         Cambiar
@@ -94,7 +94,7 @@ export default function CatalogSlugEditor({ config }: Props) {
                         e.preventDefault();
                         if (canSave && typedCheck && !isPending) changeSlug(typedCheck.slug);
                     }}
-                    className={`w-full py-2.5 pr-3 text-xs sm:text-sm font-mono font-medium outline-none ${isEditing ? 'text-gray-900 bg-white' : 'text-slate-600 bg-slate-100'}`}
+                    className={`w-full h-11 min-w-0 pr-3 text-base sm:text-sm font-mono font-medium outline-none ${isEditing ? 'text-gray-900 bg-white' : 'text-slate-600 bg-slate-100'}`}
                 />
             </div>
 
@@ -126,7 +126,7 @@ export default function CatalogSlugEditor({ config }: Props) {
                             </span>
                         ) : null}
                     </p>
-                    <p className="text-[11px] text-slate-500">
+                    <p className="text-xs text-slate-600">
                         El enlace actual seguirá funcionando. En el plan gratuito puedes cambiarlo una vez cada 30 días.
                     </p>
                     <div className="flex gap-2">
@@ -134,7 +134,7 @@ export default function CatalogSlugEditor({ config }: Props) {
                             type="button"
                             disabled={!canSave || isPending}
                             onClick={() => typedCheck && changeSlug(typedCheck.slug)}
-                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                            className="inline-flex items-center gap-1.5 min-h-11 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                             {isPending ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
                             Cambiar enlace
@@ -142,14 +142,14 @@ export default function CatalogSlugEditor({ config }: Props) {
                         <button
                             type="button"
                             onClick={() => setIsEditing(false)}
-                            className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+                            className="min-h-11 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
                         >
                             Cancelar
                         </button>
                     </div>
                 </div>
             ) : lockedUntil ? (
-                <p className="text-[11px] text-slate-500 mt-1">
+                <p className="text-xs text-slate-600 mt-1">
                     Podrás volver a cambiarlo el {formatDate(lockedUntil)}. Tus enlaces anteriores siguen funcionando.
                 </p>
             ) : suggested ? (
@@ -166,14 +166,14 @@ export default function CatalogSlugEditor({ config }: Props) {
                         type="button"
                         disabled={isPending}
                         onClick={() => changeSlug(suggested)}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 min-h-11 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
                     >
                         {isPending ? <Loader2 size={14} className="animate-spin" /> : <Link2 size={14} />}
                         Usar este enlace
                     </button>
                 </div>
             ) : (
-                <p className="text-[11px] text-slate-500 mt-1">
+                <p className="text-xs text-slate-600 mt-1">
                     Es la dirección que compartes con tus clientes.
                 </p>
             )}

@@ -12,6 +12,7 @@ import ProductSheet from '../components/catalogo/tienda/ProductSheet';
 import { useCatalogCart } from '../hooks/useCatalogCart';
 import { catalogTheme } from '../utils/catalogTheme';
 import { greetingText, inquiryText, orderText, whatsAppUrl } from '../utils/catalogWhatsApp';
+import { normalizeText } from '../utils/normalizeText';
 
 /** Con pocos productos el buscador estorba más de lo que ayuda. */
 const MIN_PRODUCTS_FOR_SEARCH = 7;
@@ -22,8 +23,6 @@ const FEATURED_GRID: Record<number, string> = {
     2: 'sm:grid-cols-2',
     3: 'sm:grid-cols-3',
 };
-
-const normalize = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
 export default function PublicCatalogoPage() {
     const { slug } = useParams<{ slug: string }>();
@@ -108,11 +107,11 @@ export default function PublicCatalogoPage() {
 
     const isFiltering = searchQuery.trim() !== '' || selectedCategory !== null;
     const visibleProducts = useMemo(() => {
-        const query = normalize(searchQuery.trim());
+        const query = normalizeText(searchQuery.trim());
         return products.filter(
             (p) =>
                 (selectedCategory === null || p.category === selectedCategory) &&
-                normalize(`${p.title} ${p.description ?? ''}`).includes(query)
+                normalizeText(`${p.title} ${p.description ?? ''}`).includes(query)
         );
     }, [products, searchQuery, selectedCategory]);
 
