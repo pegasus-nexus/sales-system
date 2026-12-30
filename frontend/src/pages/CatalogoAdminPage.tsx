@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -16,7 +16,6 @@ import {
     Edit, 
     Loader2, 
     Sparkles,
-    Lock, 
     Eye, 
     EyeOff 
 } from 'lucide-react';
@@ -32,6 +31,7 @@ import {
 } from '../api/catalogoApi';
 import type { CatalogoProducto } from '../api/catalogoApi';
 import CatalogoProductModal from '../components/catalogo/CatalogoProductModal';
+import CatalogSlugEditor from '../components/catalogo/CatalogSlugEditor';
 import PhoneCountryInput from '../components/catalogo/PhoneCountryInput';
 
 const COLOR_PRESETS = [
@@ -88,7 +88,6 @@ export default function CatalogoAdminPage() {
 
     // Branding Form State
     const [businessName, setBusinessName] = useState('');
-    const [slug, setSlug] = useState('');
     const [description, setDescription] = useState('');
     const [whatsapp, setWhatsapp] = useState('');
     const [primaryColor, setPrimaryColor] = useState('#4f46e5');
@@ -97,11 +96,12 @@ export default function CatalogoAdminPage() {
     const [isUploadingLogo, setIsUploadingLogo] = useState(false);
     const [isSavingBranding, setIsSavingBranding] = useState(false);
 
-    // Sync form state when config loads
+    // Cargar el formulario al inicio y tras guardar; cambiar el enlace no debe borrar lo que se está editando
+    const syncedConfigId = useRef<string | null>(null);
     React.useEffect(() => {
-        if (config) {
+        if (config && syncedConfigId.current !== config.id) {
+            syncedConfigId.current = config.id;
             setBusinessName(config.business_name || '');
-            setSlug(config.slug || '');
             setDescription(config.description || '');
             setWhatsapp(config.whatsapp_number || '');
             setPrimaryColor(config.primary_color || '#4f46e5');
@@ -150,6 +150,7 @@ export default function CatalogoAdminPage() {
                 secondary_color: secondaryColor,
                 logo_url: logoUrl || undefined,
             });
+            syncedConfigId.current = null;
             await queryClient.invalidateQueries({ queryKey: ['my-catalog-config'] });
             toast.success('Personalización guardada con éxito.');
         } catch (err: unknown) {
@@ -507,30 +508,7 @@ export default function CatalogoAdminPage() {
                                         className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-gray-900 bg-white placeholder-slate-400 text-xs sm:text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
                                     />
                                 </div>
-                                <div>
-                                    <div className="flex items-center justify-between mb-1">
-                                        <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                                            Enlace de tu Catálogo
-                                        </label>
-                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
-                                            <Lock size={10} />
-                                            Fijo en Plan Gratuito
-                                        </span>
-                                    </div>
-                                    <div className="flex items-center rounded-xl border border-slate-200 bg-slate-100 overflow-hidden">
-                                        <span className="px-3 text-xs text-slate-500 font-mono">/c/</span>
-                                        <input
-                                            type="text"
-                                            readOnly
-                                            disabled
-                                            value={slug}
-                                            className="w-full py-2.5 pr-3 text-slate-600 bg-slate-100 text-xs sm:text-sm font-mono font-medium cursor-not-allowed select-all"
-                                        />
-                                    </div>
-                                    <p className="text-[11px] text-slate-500 mt-1">
-                                        Tu enlace se asigna automáticamente al registrarte. La personalización de enlaces estará disponible en los planes de pago.
-                                    </p>
-                                </div>
+                                {config && <CatalogSlugEditor config={config} />}
                             </div>
 
                             {/* WhatsApp */}

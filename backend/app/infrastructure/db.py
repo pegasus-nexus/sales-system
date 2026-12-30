@@ -224,6 +224,14 @@ async def init_db():
     except Exception:
         pass
 
+    # Enlaces del catálogo: el índice único impide que dos comercios obtengan el mismo a la vez
+    col_catalogos = database["catalogo_configs"]
+    for idx_field, idx_unique in [("slug", True), ("previous_slugs", False)]:
+        try:
+            await col_catalogos.create_index([(idx_field, ASCENDING)], unique=idx_unique)
+        except Exception as e:
+            print(f"Skipping index catalogo_configs.{idx_field} creation: {e}", flush=True)
+
     # Índices optimizados para POS, Caja, Clientes y Logística
     col_clientes = database["clientes"]
     try:

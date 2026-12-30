@@ -13,6 +13,9 @@ class CatalogoConfig(Document, SoftDeleteMixin):
     tenant_id: str
     business_name: str
     slug: str
+    # Enlaces anteriores: siguen llevando a este catálogo y nadie más puede usarlos
+    previous_slugs: List[str] = Field(default_factory=list)
+    slug_changed_at: Optional[datetime] = None
     description: Optional[str] = None
     primary_color: str = "#4f46e5"
     secondary_color: str = "#06b6d4"
@@ -29,6 +32,7 @@ class CatalogoConfig(Document, SoftDeleteMixin):
         name = "catalogo_configs"
         indexes = [
             IndexModel([("slug", 1)], unique=True),
+            IndexModel([("previous_slugs", 1)]),
             IndexModel([("tenant_id", 1)], unique=True),
             IndexModel([("is_active", 1)]),
         ]

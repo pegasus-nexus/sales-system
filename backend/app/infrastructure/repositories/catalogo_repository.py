@@ -2,6 +2,7 @@ import re
 from typing import Optional, List, Dict, Any
 from datetime import datetime, timezone
 from bson import ObjectId
+from pymongo.errors import DuplicateKeyError
 from app.domain.models.catalogo import CatalogoConfig, CatalogoProducto
 from app.domain.models.tenant import Tenant, PlanType, RubroEmpresa
 from app.domain.models.user import User, UserRole
@@ -28,8 +29,11 @@ class MongoCatalogoConfigRepository(ICatalogoConfigRepository):
         return _doc_to_dict(doc) if doc else None
 
     async def get_by_slug(self, slug: str) -> Optional[Dict[str, Any]]:
+        clean_slug = slug.strip().lower()
         doc = await CatalogoConfig.find_one(
-            {"slug": slug.strip().lower(), "is_active": {"$ne": False}}
+            {"slug": clean_slug, "is_active": {"$ne": False}}
+        ) or await CatalogoConfig.find_one(
+            {"previous_slugs": clean_slug, "is_active": {"$ne": False}}
         )
         return _doc_to_dict(doc) if doc else None
 
@@ -52,11 +56,35 @@ class MongoCatalogoConfigRepository(ICatalogoConfigRepository):
 
     async def is_slug_available(self, slug: str, exclude_tenant_id: Optional[str] = None) -> bool:
         clean_slug = slug.strip().lower()
-        query: Dict[str, Any] = {"slug": clean_slug, "is_active": {"$ne": False}}
+        # Sin filtrar por is_active: el índice único también cubre los catálogos inactivos
+        query: Dict[str, Any] = {"$or": [{"slug": clean_slug}, {"previous_slugs": clean_slug}]}
         if exclude_tenant_id:
             query["tenant_id"] = {"$ne": exclude_tenant_id}
         existing = await CatalogoConfig.find_one(query)
         return existing is None
+
+    async def change_slug(self, tenant_id: str, current_slug: str, new_slug: str) -> Optional[Dict[str, Any]]:
+        doc = await CatalogoConfig.find_one(
+            {"tenant_id": tenant_id, "slug": current_slug, "is_active": {"$ne": False}}
+        )
+        if not doc:
+            return None
+        previous = [s for s in doc.previous_slugs if s not in (current_slug, new_slug)]
+        now = datetime.now(timezone.utc)
+        try:
+            # El filtro por slug actual evita que dos cambios simultáneos se pisen
+            result = await CatalogoConfig.get_motor_collection().update_one(
+                {"_id": doc.id, "tenant_id": tenant_id, "slug": current_slug},
+                {"$set": {
+                    "slug": new_slug,
+                    "previous_slugs": [*previous, current_slug],
+                    "slug_changed_at": now,
+                    "updated_at": now,
+                }},
+            )
+        except DuplicateKeyError:
+            return None
+        return await self.get_by_tenant_id(tenant_id) if result.modified_count else None
 
     async def list_active(self) -> List[Dict[str, Any]]:
         docs = await CatalogoConfig.find({"is_active": {"$ne": False}}).to_list()
