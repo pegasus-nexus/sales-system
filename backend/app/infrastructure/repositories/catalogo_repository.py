@@ -37,9 +37,12 @@ class MongoCatalogoConfigRepository(ICatalogoConfigRepository):
         )
         return _doc_to_dict(doc) if doc else None
 
-    async def create(self, config_data: Dict[str, Any]) -> Dict[str, Any]:
+    async def create(self, config_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         config = CatalogoConfig(**config_data)
-        await config.insert()
+        try:
+            await config.insert()
+        except DuplicateKeyError:
+            return None
         return _doc_to_dict(config)
 
     async def update(self, tenant_id: str, updates: Dict[str, Any]) -> Optional[Dict[str, Any]]:

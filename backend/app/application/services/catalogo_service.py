@@ -91,6 +91,23 @@ class CatalogoService:
                 return trial
         return f"{candidate}-{secrets.token_hex(4)}"
 
+    async def _create_config(self, config_data: Dict[str, Any]) -> Dict[str, Any]:
+        """Crea el catálogo; si otro tomó el enlace en ese instante, prueba con uno parecido."""
+        base = config_data["slug"]
+        for _ in range(5):
+            config = await self.config_repo.create(config_data)
+            if config:
+                return config
+            # Otra petición del mismo comercio pudo crearlo primero
+            existing = await self.config_repo.get_by_tenant_id(config_data["tenant_id"])
+            if existing:
+                return existing
+            config_data = {**config_data, "slug": f"{base}-{secrets.token_hex(4)}"}
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="No se pudo reservar un enlace para tu catálogo. Inténtalo de nuevo."
+        )
+
     async def register_merchant(self, req: CatalogoRegisterRequest) -> CatalogoAuthResponse:
         existing_user = await self.auth_repo.find_user_by_email(req.email)
         if existing_user:
@@ -124,7 +141,7 @@ class CatalogoService:
             "currency_symbol": "Bs.",
             "is_active": True,
         }
-        await self.config_repo.create(config_data)
+        slug = (await self._create_config(config_data))["slug"]
 
         expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
         token = create_access_token(
@@ -225,7 +242,7 @@ class CatalogoService:
             "currency_symbol": "Bs.",
             "is_active": True,
         }
-        await self.config_repo.create(config_data)
+        slug = (await self._create_config(config_data))["slug"]
 
         expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
         token = create_access_token(
@@ -251,10 +268,12 @@ class CatalogoService:
         config = await self.config_repo.get_by_tenant_id(tenant_id)
         if not config:
             # Auto-inicializar configuración si el tenant aún no tiene
-            config = await self.config_repo.create({
+            config = await self._create_config({
                 "tenant_id": tenant_id,
                 "business_name": "Mi Catálogo Digital",
-                "slug": f"cat-{tenant_id[:6]}",
+                # Fijo por comercio: así el índice único impide duplicar su catálogo. Va el id completo
+                # porque sus primeros caracteres son la fecha y se repiten entre comercios
+                "slug": f"cat-{tenant_id}",
                 "primary_color": "#4f46e5",
                 "secondary_color": "#06b6d4",
                 "currency_symbol": "Bs.",
