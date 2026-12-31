@@ -1,0 +1,48 @@
+name: 🐛 Reporte de error
+description: Algo no funciona como debería.
+title: "fix: "
+labels: ["tipo:bug", "estado:triage"]
+body:
+  - type: textarea
+    id: que-paso
+    attributes:
+      label: Qué pasó
+    validations:
+      required: true
+  - type: textarea
+    id: esperado
+    attributes:
+      label: Qué se esperaba
+    validations:
+      required: true
+  - type: textarea
+    id: pasos
+    attributes:
+      label: Pasos para reproducirlo
+      placeholder: |
+        1. Entrar como cajero en la sucursal X
+        2. …
+    validations:
+      required: true
+  - type: dropdown
+    id: severidad
+    attributes:
+      label: Severidad
+      options:
+        - Crítica — sistema caído, datos o dinero incorrectos
+        - Alta — un módulo no funciona y no hay alternativa
+        - Media — hay una forma de rodearlo
+        - Baja — visual o menor
+    validations:
+      required: true
+  - type: input
+    id: entorno
+    attributes:
+      label: Tenant, rol y navegador
+  - type: input
+    id: sentry
+    attributes:
+      label: Enlace a Sentry (si existe)
+  - type: markdown
+    attributes:
+      value: "⚠️ No pegues contraseñas, tokens ni datos personales de clientes."

@@ -12,31 +12,11 @@ Este proyecto usa la estructura de monorepositorio:
 
 ---
 
-## 2. Flujo de Git (Rama Principal y Trabajo Diario)
+## 2. Flujo de trabajo
 
-Tu labor debe integrarse suavemente respetando nuestro Git Flow.
+> **Este apartado fue reemplazado por el manual de ingeniería en [`docs/proceso/`](proceso/README.md).** Léelo antes de tu primer PR.
 
-### Ramas Principales
-- **`main`**: Es el reflejo de **Producción** actual (Desplegado en Render y Vercel). NADIE hace push aquí de manera directa. Está protegida y su única entrada es mediante Merge/Pull Request.
-- **`develop`**: Es nuestra rama de **Staging y trabajo del equipo**. Todas tus tareas parten clonando esta rama.
-
-### Ciclo de vida de una funcionalidad (Ejemplo):
-1. Te toca un ticket o tarea. Lo primero es:
-   ```bash
-   git checkout develop
-   git pull origin develop
-   ```
-2. Creas una rama de trabajo, respetando los prefijos:
-   - `feat/nombre-de-la-tarea` (Nuevas funcionalidades)
-   - `fix/nombre-del-bug` (Arreglo de errores)
-   - `refactor/nombre-componente` (Cambios de código interno)
-   ```bash
-   git checkout -b feat/bi-modulo-ventas
-   ```
-3. Trabajas e integras atómica y limpiamente con `Conventional Commits` (ej: `feat(bi): agrega dashboard a BI` o `fix(frontend): arregla render state`).
-4. Empujas a GitHub: `git push -u origin feat/bi-modulo-ventas`.
-5. Vas a GitHub y abres tu **Pull Request (PR) apuntando hacia `develop`** (nunca a main).
-6. Otro desarrollador del equipo te hará Code Review antes de que aprueben tu Merge.
+Resumen: rama corta desde `main` (`feat/…`, `fix/…`), PR a `main` con la plantilla, CI en verde y revisión. Los cambios grandes (módulos nuevos, dinero, permisos, multi-tenant, trabajo a medida para clientes) requieren un RFC aprobado antes de programar. `develop` ya no se usa ([ADR-0002](adr/0002-modelo-de-ramas-github-flow.md)).
 
 ---
 

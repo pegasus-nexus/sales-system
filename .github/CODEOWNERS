@@ -1,0 +1,17 @@
+# Revisores automáticos por área. Al sumar personas al equipo, reemplaza o agrega
+# usuarios o equipos de GitHub (ej. @pegasus-nexus/backend) por área.
+# La última regla que coincide es la que aplica.
+
+*                                   @rodrigorayo
+
+# Áreas sensibles: dinero, auth, multi-tenant, CI
+/backend/app/**/*account*           @rodrigorayo
+/backend/app/**/*contab*            @rodrigorayo
+/backend/app/auth.py                @rodrigorayo
+/backend/app/middleware/            @rodrigorayo
+/.github/                           @rodrigorayo
+
+# Proceso y decisiones
+/docs/adr/                          @rodrigorayo
+/docs/rfc/                          @rodrigorayo
+/docs/proceso/                      @rodrigorayo

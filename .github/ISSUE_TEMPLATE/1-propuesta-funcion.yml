@@ -1,0 +1,66 @@
+name: ✨ Propuesta de función
+description: Una función nueva o una mejora del producto.
+title: "feat: "
+labels: ["tipo:feature", "estado:triage"]
+body:
+  - type: textarea
+    id: problema
+    attributes:
+      label: Problema
+      description: ¿Qué problema tiene hoy el usuario? ¿Cómo lo resuelve ahora?
+    validations:
+      required: true
+  - type: textarea
+    id: usuarios
+    attributes:
+      label: Quién lo usa
+      description: Roles (admin, cajero, contador…) y tenants.
+    validations:
+      required: true
+  - type: textarea
+    id: criterios
+    attributes:
+      label: Criterios de aceptación
+      description: "Formato: Dado… cuando… entonces…"
+      placeholder: |
+        - Dado un cajero con caja abierta, cuando registra una venta a crédito, entonces se crea un asiento contra Cuentas por Cobrar.
+    validations:
+      required: true
+  - type: dropdown
+    id: tamano
+    attributes:
+      label: Tamaño estimado
+      description: Ver docs/proceso/01-ciclo-de-vida.md. L y XL requieren RFC aprobado antes de programar.
+      options:
+        - S — pequeño
+        - M — mediano
+        - L — grande (requiere RFC)
+        - XL — estratégico (requiere RFC + documento de negocio)
+    validations:
+      required: true
+  - type: checkboxes
+    id: riesgo
+    attributes:
+      label: Áreas sensibles que toca
+      options:
+        - label: Dinero / contabilidad
+        - label: Permisos / autenticación
+        - label: Aislamiento multi-tenant
+        - label: Migración de datos
+        - label: Integración externa
+  - type: dropdown
+    id: cliente
+    attributes:
+      label: ¿Para quién es?
+      description: Ver la escalera de personalización en docs/proceso/04-clientes-especiales.md.
+      options:
+        - Todos los clientes (producto)
+        - Un cliente — configuración (nivel 0)
+        - Un cliente — módulo activable (nivel 1)
+        - Un cliente — punto de extensión (nivel 2)
+        - Un cliente — módulo a medida (nivel 3)
+  - type: input
+    id: enlaces
+    attributes:
+      label: Enlaces
+      description: Requisitos en Drive, diseño en Figma, RFC.

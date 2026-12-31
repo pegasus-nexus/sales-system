@@ -73,19 +73,20 @@ async def create_product(data: ProductCreate, current_user: User = Depends(get_c
 
 ---
 
-## Flujo de Git (Scrum)
+## Flujo de Git
+
+El proceso completo (tamaños de cambio, RFC, PR, releases) está en [`docs/proceso/`](../docs/proceso/README.md). Resumen:
 
 ```
-main          ← producción (Render + Vercel)
-  └── develop ← rama de integración del sprint
-        ├── feature/TASK-XX-descripcion  ← tu feature
-        └── fix/TASK-XX-descripcion      ← tu bugfix
+main  ← producción (Render + Vercel). Única rama de larga vida.
+  ├── feat/<tema>   ← rama corta, vuelve a main por PR
+  └── fix/<tema>
 ```
 
-1. **Nunca pushear directo a `main` o `develop`**.
-2. Crear tu rama con el formato: `tipo/tarea`, por ejemplo: `feature/ventas-pos` o `fix/login-error`.
-3. PR a `develop`, mínimo 1 review antes de merge.
-4. Al final del sprint, `develop` → `main` (deploy a Producción).
+1. **Nunca pushear directo a `main`**.
+2. Rama corta desde `main` con el formato `tipo/tema` (ej. `feat/ventas-pos`, `fix/login-error`).
+3. PR a `main`, CI en verde y al menos 1 revisión antes del merge.
+4. Lo incompleto llega a `main` apagado detrás de un flag (ver [ADR-0002](../docs/adr/0002-modelo-de-ramas-github-flow.md)).
 
 ### Mensajes de Commit (Conventional Commits)
 
@@ -109,7 +110,7 @@ Es fuertemente requerido seguir la semántica de Commits para mantener el histor
 | Entorno | Backend | Frontend | DB |
 |---------|---------|----------|----|
 | Local | `uvicorn app.main:app --reload` (puerto 8000) | `npm run dev` (puerto 5173) | MongoDB local o Atlas dev |
-| Staging | Render (rama `develop`) | Vercel (preview) | Atlas |
+| Staging | Preview de Vercel por PR (ver ADR-0002) | Vercel (preview) | Atlas |
 | Prod | Render (rama `main`) | Vercel (main) | Atlas |
 
 ---
