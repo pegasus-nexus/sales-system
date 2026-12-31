@@ -164,3 +164,80 @@ async def test_el_reverso_no_cuenta_como_abonado_hoy(user, monkeypatch):
     ]))
     resumen = await creditos.get_creditos_resumen(current_user=user)
     assert resumen["total_abonado_hoy"] == 30
+
+
+def _venta_mixta(sale, credito):
+    """Venta de 100: 40 cobrados en efectivo y 60 a crédito."""
+    sale.pagos = [SimpleNamespace(metodo="EFECTIVO", monto=Decimal("40"))]
+    for campo in ("descuento", "cliente", "vendedor_id", "vendedor_name"):
+        setattr(sale, campo, None)
+    credito.deuda.sale_id = SALE_ID
+    credito.deuda.monto_original = credito.deuda.saldo_pendiente = Decimal("60")
+    cargos = credito.transaccion.find.return_value
+    cargos.update = AsyncMock()
+    return cargos
+
+
+@pytest.fixture
+def venta_real(monkeypatch):
+    """Sale sin base de datos: guarda los datos con los que se crea."""
+    monkeypatch.setattr(sales_anulacion_service, "Sale", lambda **kw: SimpleNamespace(**kw))
+
+
+@pytest.mark.asyncio
+async def test_corregir_metodo_en_venta_mixta_conserva_la_deuda(user, sale, credito, anulacion, venta_real):
+    cargos = _venta_mixta(sale, credito)
+    await _anular(user, "ERROR_COBRO", metodo_pago_correcto="QR")
+
+    nueva = anulacion.repo.add.await_args.args[0]
+    assert [(p.metodo, Decimal(str(p.monto))) for p in nueva.pagos] == [("QR", Decimal("40"))]
+    assert Decimal(str(nueva.total)) == Decimal("100")
+    assert nueva.estado_pago == "PARCIAL"
+    # La misma deuda pasa a la venta nueva; el saldo del cliente no cambia
+    assert credito.deuda.sale_id == str(nueva.id) != SALE_ID
+    assert credito.deuda.estado == EstadoDeuda.PENDIENTE
+    assert credito.deuda.saldo_pendiente == Decimal("60")
+    credito.cuenta.save.assert_not_awaited()
+    credito.transaccion.assert_not_called()
+    assert cargos.update.await_args.args[0] == {"$set": {"sale_id": str(nueva.id)}}
+
+
+@pytest.mark.asyncio
+async def test_corregir_metodo_en_venta_mixta_solo_ingresa_lo_cobrado(
+    user, sale, credito, anulacion, venta_real, monkeypatch
+):
+    _venta_mixta(sale, credito)
+    caja, original = MagicMock(), SimpleNamespace(tipo="INGRESO", subtipo="VENTA_EFECTIVO", monto=Decimal("40"))
+    caja.return_value.create = AsyncMock()
+    caja.find.return_value.to_list = AsyncMock(return_value=[original])
+    monkeypatch.setattr(sales_anulacion_service, "CajaMovimiento", caja)
+    monkeypatch.setattr(SalesAnulacionService, "_resolver_caja_sesion",
+                        staticmethod(AsyncMock(return_value=SimpleNamespace(id="caja1"))))
+    await SalesAnulacionService.anular_sale(
+        SALE_ID, user, "ERROR_COBRO", metodo_pago_correcto="QR", caja_sesion_id="x")
+
+    movs = [(c.kwargs["tipo"], Decimal(str(c.kwargs["monto"]))) for c in caja.call_args_list]
+    assert movs == [("EGRESO", Decimal("40")), ("INGRESO", Decimal("40"))]
+
+
+@pytest.mark.asyncio
+async def test_corregir_metodo_en_venta_mixta_con_abonos_se_rechaza(user, sale, credito, anulacion, venta_real):
+    _venta_mixta(sale, credito)
+    credito.deuda.saldo_pendiente = Decimal("10")
+    with pytest.raises(HTTPException) as exc:
+        await _anular(user, "ERROR_COBRO", metodo_pago_correcto="QR")
+    assert exc.value.status_code == 400
+    assert credito.deuda.sale_id == SALE_ID
+
+
+@pytest.mark.asyncio
+async def test_venta_toda_a_credito_que_si_se_pago_cancela_la_deuda(user, sale, credito, anulacion, venta_real):
+    _venta_mixta(sale, credito)
+    sale.pagos = []
+    credito.deuda.monto_original = credito.deuda.saldo_pendiente = Decimal("100")
+    await _anular(user, "ERROR_COBRO", metodo_pago_correcto="EFECTIVO")
+
+    nueva = anulacion.repo.add.await_args.args[0]
+    assert credito.deuda.estado == EstadoDeuda.ANULADA
+    assert [Decimal(str(p.monto)) for p in nueva.pagos] == [Decimal("100")]
+    assert nueva.estado_pago == "PAGADO"

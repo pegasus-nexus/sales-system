@@ -1,4 +1,5 @@
 import html
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import HTMLResponse
@@ -18,7 +19,7 @@ from app.domain.schemas.catalogo import (
     CatalogoSlugUpdate,
     PublicCatalogoResponse,
 )
-from app.infrastructure.auth import get_current_active_user
+from app.infrastructure.auth import get_current_active_user, require_roles
 from app.infrastructure.repositories.catalogo_repository import (
     MongoCatalogoAuthRepository,
     MongoCatalogoConfigRepository,
@@ -26,6 +27,9 @@ from app.infrastructure.repositories.catalogo_repository import (
 )
 
 router = APIRouter(prefix="/catalogo", tags=["catalogo"])
+
+# Mismos roles que admite /catalogo/admin en el frontend (SUPERADMIN siempre pasa)
+require_catalog_manager = require_roles([UserRole.CATALOGO_MERCHANT, UserRole.ADMIN_MATRIZ])
 
 
 def get_catalogo_service() -> CatalogoService:
@@ -93,7 +97,7 @@ async def get_catalog_og_preview(
         desc = "Explora nuestro catálogo de productos y haz tu pedido directamente por WhatsApp."
         logo_url = "https://app.pegasus-nexus.com/vite.svg"
 
-    redirect_url = f"https://app.pegasus-nexus.com/c/{slug}"
+    redirect_url = f"https://app.pegasus-nexus.com/c/{quote(slug, safe='')}"
 
     html_content = f"""<!DOCTYPE html>
 <html lang="es">
@@ -155,7 +159,7 @@ async def check_email_availability(
 
 @router.get("/config", response_model=CatalogoConfigOut)
 async def get_my_catalog_config(
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_catalog_manager),
     service: CatalogoService = Depends(get_catalogo_service)
 ):
     """
@@ -167,7 +171,7 @@ async def get_my_catalog_config(
 @router.put("/config", response_model=CatalogoConfigOut)
 async def update_my_catalog_config(
     updates: CatalogoConfigUpdate,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_catalog_manager),
     service: CatalogoService = Depends(get_catalogo_service)
 ):
     """
@@ -179,7 +183,7 @@ async def update_my_catalog_config(
 @router.get("/slug/check", response_model=CatalogoSlugCheckOut)
 async def check_my_slug(
     text: str = Query(..., min_length=1, max_length=100),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_catalog_manager),
     service: CatalogoService = Depends(get_catalogo_service)
 ):
     """
@@ -191,7 +195,7 @@ async def check_my_slug(
 @router.put("/slug", response_model=CatalogoConfigOut)
 async def change_my_slug(
     data: CatalogoSlugUpdate,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_catalog_manager),
     service: CatalogoService = Depends(get_catalogo_service)
 ):
     """
@@ -202,7 +206,7 @@ async def change_my_slug(
 
 @router.get("/productos", response_model=list[CatalogoProductoOut])
 async def list_my_products(
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_catalog_manager),
     service: CatalogoService = Depends(get_catalogo_service)
 ):
     """
@@ -214,7 +218,7 @@ async def list_my_products(
 @router.post("/productos", response_model=CatalogoProductoOut, status_code=status.HTTP_201_CREATED)
 async def create_product(
     data: CatalogoProductoCreate,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_catalog_manager),
     service: CatalogoService = Depends(get_catalogo_service)
 ):
     """
@@ -227,7 +231,7 @@ async def create_product(
 async def update_product(
     product_id: str,
     data: CatalogoProductoUpdate,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_catalog_manager),
     service: CatalogoService = Depends(get_catalogo_service)
 ):
     """
@@ -239,7 +243,7 @@ async def update_product(
 @router.delete("/productos/{product_id}")
 async def delete_product(
     product_id: str,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_catalog_manager),
     service: CatalogoService = Depends(get_catalogo_service)
 ):
     """
