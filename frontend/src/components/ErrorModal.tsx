@@ -88,13 +88,20 @@ function ErrorModalUI({
   onClose: () => void;
 }) {
   const isTransient = statusCode === 503;
+  // Sin código, o con un 4xx, es algo que la persona puede corregir: no se muestra como falla.
+  const isNotice = statusCode === undefined || (statusCode >= 400 && statusCode < 500);
+  const isSoft = isTransient || isNotice;
 
   const title = isTransient
-    ? '⏳ Sistema ocupado'
+    ? 'Sistema ocupado'
+    : isNotice
+    ? 'No se pudo completar'
     : '⚠️  Error del servidor';
 
   const subtitle = isTransient
     ? 'El sistema estaba procesando otra operación al mismo tiempo.'
+    : isNotice
+    ? 'Revisa este detalle e inténtalo de nuevo:'
     : 'Ocurrió un problema en el servidor. Tu acción NO fue completada.';
 
   const hint = isTransient
@@ -129,17 +136,19 @@ function ErrorModalUI({
       }}>
         {/* Color header bar */}
         <div style={{
-          background: isTransient
+          background: isNotice
+            ? '#fffbeb'
+            : isTransient
             ? 'linear-gradient(135deg, #f59e0b, #f97316)'
             : 'linear-gradient(135deg, #ef4444, #b91c1c)',
           padding: '1.5rem',
           textAlign: 'center',
         }}>
           <div style={{ fontSize: '2.8rem', marginBottom: '0.5rem' }}>
-            {isTransient ? '⏳' : '🚨'}
+            {isNotice ? '💡' : isTransient ? '⏳' : '🚨'}
           </div>
           <h2 style={{
-            color: '#fff', fontWeight: 700, fontSize: '1.2rem', margin: 0,
+            color: isNotice ? '#78350f' : '#fff', fontWeight: 700, fontSize: '1.2rem', margin: 0,
           }}>
             {title}
           </h2>
@@ -156,14 +165,14 @@ function ErrorModalUI({
 
           {/* Error message box */}
           <div style={{
-            background: '#fef2f2',
-            border: '1px solid #fecaca',
+            background: isSoft ? '#f9fafb' : '#fef2f2',
+            border: `1px solid ${isSoft ? '#e5e7eb' : '#fecaca'}`,
             borderRadius: '0.75rem',
             padding: '0.875rem 1rem',
             marginBottom: '1rem',
           }}>
             <p style={{
-              color: '#991b1b', fontSize: '0.875rem',
+              color: isSoft ? '#374151' : '#991b1b', fontSize: '0.875rem',
               margin: 0, lineHeight: 1.6, fontFamily: 'inherit',
             }}>
               {message}
@@ -171,7 +180,7 @@ function ErrorModalUI({
           </div>
 
           {/* Hint */}
-          <div style={{
+          {!isNotice && <div style={{
             background: '#fffbeb',
             border: '1px solid #fde68a',
             borderRadius: '0.75rem',
@@ -186,7 +195,7 @@ function ErrorModalUI({
             }}>
               {hint}
             </p>
-          </div>
+          </div>}
 
           {/* Action buttons */}
           <div style={{ display: 'flex', gap: '0.75rem' }}>

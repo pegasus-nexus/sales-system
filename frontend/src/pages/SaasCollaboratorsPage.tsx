@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Users, Plus, Trash2, Mail, Lock, User as UserIcon, Shield, Edit2, Eye, EyeOff, Send } from 'lucide-react';
+import { Users, Plus, Trash2, Mail, Lock, User as UserIcon, Shield, Edit2, Eye, EyeOff, Send, Info } from 'lucide-react';
 import { toast } from 'sonner';
 import { getSaasStaff, inviteSaasStaff, updateSaasStaff, deleteSaasStaff } from '../api/api';
 import { useConfirm } from '../components/ConfirmModal';
@@ -14,6 +14,7 @@ export default function SaasCollaboratorsPage() {
     const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
     const [showEditPassword, setShowEditPassword] = useState(false);
     const [editingStaff, setEditingStaff] = useState<{ id: string; full_name: string; email: string; password?: string } | null>(null);
+    const [inviteNotice, setInviteNotice] = useState<string | null>(null);
     const [formData, setFormData] = useState({ email: '', full_name: '' });
 
     const { data: staff = [], isLoading } = useQuery({
@@ -23,6 +24,7 @@ export default function SaasCollaboratorsPage() {
 
     const inviteMutation = useMutation({
         mutationFn: inviteSaasStaff,
+        onMutate: () => setInviteNotice(null),
         onSuccess: (res) => {
             queryClient.invalidateQueries({ queryKey: ['saas-staff'] });
             setIsCreateModalOpen(false);
@@ -30,11 +32,17 @@ export default function SaasCollaboratorsPage() {
             if (res.email_sent) {
                 toast.success(res.message);
             } else {
-                showError(res.message);
+                toast.warning(res.message, { duration: 10000 });
             }
         },
         onError: (error: unknown) => {
-            showError(error instanceof Error ? error.message : 'Error al enviar la invitación');
+            const message = error instanceof Error ? error.message : 'No se pudo enviar la invitación.';
+            // Con el formulario abierto, el aviso va junto al correo para corregirlo ahí mismo.
+            if (isCreateModalOpen) {
+                setInviteNotice(message);
+            } else {
+                toast.warning(message);
+            }
         }
     });
 
@@ -97,7 +105,7 @@ export default function SaasCollaboratorsPage() {
                     <p className="text-gray-500 mt-2 font-medium">Gestiona los colaboradores con acceso a la administración del sistema.</p>
                 </div>
                 <button
-                    onClick={() => setIsCreateModalOpen(true)}
+                    onClick={() => { setInviteNotice(null); setIsCreateModalOpen(true); }}
                     className="bg-black hover:bg-gray-800 text-white px-6 py-3 rounded-xl font-bold flex items-center gap-2 transition-all shadow-lg shadow-black/10 hover:shadow-black/20 hover:-translate-y-0.5 active:translate-y-0"
                 >
                     <Plus className="w-5 h-5" />
@@ -202,11 +210,18 @@ export default function SaasCollaboratorsPage() {
                                             type="email"
                                             required
                                             value={formData.email}
-                                            onChange={(e) => setFormData(prev => ({ ...prev, email: e.target.value }))}
+                                            onChange={(e) => { setInviteNotice(null); setFormData(prev => ({ ...prev, email: e.target.value })); }}
+                                            aria-describedby={inviteNotice ? 'invite-notice' : undefined}
                                             className="w-full pl-11 pr-4 py-3 bg-gray-50 text-gray-900 placeholder:text-gray-400 border border-gray-200 focus:bg-white rounded-xl focus:ring-2 focus:ring-black focus:border-transparent transition-all outline-none font-medium"
                                             placeholder="juan@ejemplo.com"
                                         />
                                     </div>
+                                    {inviteNotice && (
+                                        <div id="invite-notice" role="status" className="mt-2 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
+                                            <Info className="w-4 h-4 mt-0.5 shrink-0 text-amber-600" />
+                                            <span>{inviteNotice}</span>
+                                        </div>
+                                    )}
                                 </div>
 
                                 <div>
