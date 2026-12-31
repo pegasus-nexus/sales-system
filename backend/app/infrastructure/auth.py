@@ -3,6 +3,7 @@ from typing import Optional
 import jwt
 from jwt.exceptions import PyJWTError as JWTError
 import bcrypt
+from beanie import PydanticObjectId
 from fastapi import Depends, HTTPException, status, Request
 from fastapi.security import OAuth2PasswordBearer
 from app.domain.models.user import User, UserRole
@@ -56,13 +57,14 @@ async def get_current_user(token: str = Depends(oauth2_scheme)) -> User:
     )
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        username: str = payload.get("sub")
-        if username is None:
-            raise credentials_exception
+        user_id = payload.get("sub")
     except JWTError:
         raise credentials_exception
 
-    user = await User.find_one(User.username == username)
+    # La sesión identifica por ID: el username puede repetirse entre empresas.
+    if not user_id or not PydanticObjectId.is_valid(user_id):
+        raise credentials_exception
+    user = await User.get(PydanticObjectId(user_id))
     if user is None:
         raise credentials_exception
 

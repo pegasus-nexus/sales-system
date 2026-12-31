@@ -6,6 +6,7 @@ from pymongo.errors import DuplicateKeyError
 from app.domain.models.catalogo import CatalogoConfig, CatalogoProducto
 from app.domain.models.tenant import Tenant, PlanType, RubroEmpresa
 from app.domain.models.user import User, UserRole
+from app.infrastructure.usernames import unique_username
 from app.domain.repositories.catalogo_repository import (
     ICatalogoConfigRepository,
     ICatalogoProductoRepository,
@@ -192,7 +193,7 @@ class MongoCatalogoAuthRepository(ICatalogoAuthRepository):
 
     async def create_user(self, user_data: Dict[str, Any]) -> Dict[str, Any]:
         user = User(
-            username=user_data["username"],
+            username=await unique_username(user_data["username"]),
             email=user_data.get("email"),
             hashed_password=user_data["hashed_password"],
             full_name=user_data.get("full_name"),

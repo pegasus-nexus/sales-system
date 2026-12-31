@@ -3,7 +3,10 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, EmailStr, Field
 
-from app.application.services.system_monitor_service import SystemMonitorService
+from app.application.services.system_monitor_service import (
+    AdminInviteConflictError,
+    SystemMonitorService,
+)
 from app.domain.models.user import User, UserRole
 from app.infrastructure.auth import require_roles
 
@@ -114,10 +117,13 @@ async def invite_admin_setup(
 ) -> dict[str, Any]:
     """Genera un enlace de un solo uso para que un Superadmin cree su contraseña de forma segura."""
     client_ip = request.client.host if request.client else None
-    return await monitor_service.generate_admin_setup_token(
-        email=payload.email,
-        client_ip=client_ip,
-    )
+    try:
+        return await monitor_service.generate_admin_setup_token(
+            email=payload.email,
+            client_ip=client_ip,
+        )
+    except AdminInviteConflictError as err:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(err)) from err
 
 
 @router.post("/setup-password")

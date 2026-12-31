@@ -18,6 +18,7 @@ from app.infrastructure.auth import (
 from app.infrastructure.core.config import settings
 from app.infrastructure.email.factory import EmailProviderFactory
 from app.infrastructure.email.templates import render_activation_email
+from app.infrastructure.usernames import unique_username
 
 logger = logging.getLogger(__name__)
 
@@ -261,13 +262,7 @@ class AccountActivationService:
 
             # Crear usuario principal ADMIN_MATRIZ
             new_hash = get_password_hash(password)
-            username = clean_email.split("@")[0].lower()
-            # Asegurar unicidad de username dentro del tenant
-            dup = await User.find_one(
-                {"tenant_id": tenant_id_str, "username": username}
-            )
-            if dup:
-                username = f"{username}_{secrets.token_hex(2)}"
+            username = await unique_username(clean_email.split("@")[0].lower())
 
             user = User(
                 username=username,
@@ -291,7 +286,7 @@ class AccountActivationService:
         access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
         access_token = create_access_token(
             data={
-                "sub": user.username,
+                "sub": str(user.id),
                 "role": user.role,
                 "tenant_id": user.tenant_id,
                 "sucursal_id": user.sucursal_id,

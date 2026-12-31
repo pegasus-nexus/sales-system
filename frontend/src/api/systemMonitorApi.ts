@@ -37,6 +37,7 @@ export interface AdminInviteResponse {
     email: string;
     setup_url: string;
     expires_at: string;
+    already_exists: boolean;
     message: string;
 }
 

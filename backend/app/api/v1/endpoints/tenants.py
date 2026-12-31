@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from app.domain.models.almacen import Almacen, TipoAlmacen
+from app.infrastructure.usernames import username_taken
 from app.domain.models.catalogo import CatalogoConfig
 from app.domain.models.plan import Plan
 from app.domain.models.plan_feature import PlanFeature
@@ -420,8 +421,7 @@ async def update_admin_credentials(tenant_id: str, creds: AdminCredentialsUpdate
             raise HTTPException(status_code=400, detail="El usuario admin no existe para este tenant. Debes ingresar un correo y una contraseña para crearlo.")
 
         admin_username_lower = creds.username.lower()
-        existing = await User.find_one({"username": admin_username_lower})
-        if existing:
+        if await username_taken(admin_username_lower):
             raise HTTPException(status_code=400, detail="Este correo/usuario ya está en uso por otra persona en el sistema")
 
         admin_user = User(
@@ -437,8 +437,7 @@ async def update_admin_credentials(tenant_id: str, creds: AdminCredentialsUpdate
         # Si ya existe, actualizamos sus credenciales
         if creds.username:
             admin_username_lower = creds.username.lower()
-            existing = await User.find_one({"username": admin_username_lower})
-            if existing and str(existing.id) != str(admin_user.id):
+            if await username_taken(admin_username_lower, exclude_id=admin_user.id):
                 raise HTTPException(status_code=400, detail="Este correo/usuario ya está en uso por otra persona")
             admin_user.username = admin_username_lower
             admin_user.email = admin_username_lower

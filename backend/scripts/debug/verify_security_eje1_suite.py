@@ -55,7 +55,7 @@ async def run_security_eje1_suite():
     if user_admin and not user_admin.tenant_id:
         user_admin.tenant_id = "69cd7f0a8f3f6866d4cfbb62"
 
-    token_admin = create_access_token(data={"sub": user_admin.email})
+    token_admin = create_access_token(data={"sub": str(user_admin.id)})
     headers_admin = {"Authorization": f"Bearer {token_admin}"}
 
     transport = ASGITransport(app=app)
@@ -109,7 +109,7 @@ async def run_security_eje1_suite():
             tenant_id="69cd7f0a8f3f6866d4cf9999", # Tenant falso no existente
             role=UserRole.ADMIN_MATRIZ
         )
-        token_fake = create_access_token(data={"sub": user_fake.email})
+        token_fake = create_access_token(data={"sub": str(user_fake.id)})
         headers_fake = {"Authorization": f"Bearer {token_fake}"}
 
         res_fake_tenant = await client.get("/api/v1/bi-ejecutivo/resumen?start_date=2026-08-25&end_date=2026-08-25", headers=headers_fake)
@@ -180,7 +180,7 @@ async def run_security_eje1_suite():
         print(f"  [JWT] Rechazo de Token con Firma Alterada (401 Unauthorized):     {'✓ PASS' if pass_bad_sig else '❌ FAIL'}")
 
         # C. Token Expirado
-        expired_token = create_access_token(data={"sub": user_admin.email}, expires_delta=timedelta(seconds=-10))
+        expired_token = create_access_token(data={"sub": str(user_admin.id)}, expires_delta=timedelta(seconds=-10))
         res_exp = await client.get("/api/v1/bi-ejecutivo/resumen", headers={"Authorization": f"Bearer {expired_token}"})
         pass_exp = res_exp.status_code == 401
         print(f"  [JWT] Rechazo de Token Expirado (401 Unauthorized):              {'✓ PASS' if pass_exp else '❌ FAIL'}")
