@@ -224,7 +224,7 @@ class ChangePasswordRequest(BaseModel):
         return v
 
 
-@router.post("/change-password")
+@router.post("/auth/change-password")
 async def change_password(
     data: ChangePasswordRequest,
     current_user: User = Depends(get_current_active_user)
@@ -256,7 +256,7 @@ async def change_password(
     return {"message": "Contraseña actualizada exitosamente"}
 
 
-@router.post("/request-activation")
+@router.post("/auth/request-activation")
 @limiter.limit("5/minute")
 async def request_account_activation(
     request: Request,
@@ -275,7 +275,7 @@ async def request_account_activation(
     )
 
 
-@router.get("/verify-activation-token", response_model=VerifyTokenResponse)
+@router.get("/auth/verify-activation-token", response_model=VerifyTokenResponse)
 async def verify_activation_token(token: str):
     """
     Verifica que el token sea genuino y no haya expirado para mostrar la pantalla de creación de contraseña.
@@ -283,7 +283,7 @@ async def verify_activation_token(token: str):
     return await AccountActivationService.verify_token(token)
 
 
-@router.post("/complete-activation", response_model=CompleteActivationResponse)
+@router.post("/auth/complete-activation", response_model=CompleteActivationResponse)
 @limiter.limit("5/minute")
 async def complete_account_activation(
     request: Request,
