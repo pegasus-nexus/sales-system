@@ -102,14 +102,22 @@ async def test_reenviar_invalida_el_enlace_anterior_y_no_duplica(correo):
     await _activar(_token(correo))
 
 
-@pytest.mark.parametrize("role", [UserRole.SUPERADMIN, UserRole.CAJERO])
-async def test_no_invita_un_correo_de_otra_cuenta(correo, role):
+@pytest.mark.parametrize(
+    ("role", "motivo"),
+    [
+        (UserRole.SUPERADMIN, "super administrador"),
+        (UserRole.CAJERO, "una empresa"),
+        (UserRole.CATALOGO_MERCHANT, "catálogo digital"),
+    ],
+)
+async def test_no_invita_un_correo_de_otra_cuenta(correo, role, motivo):
     email = _email()
     user = User(username=email.split("@")[0], email=email, hashed_password="x", role=role)
     await user.insert()
     with pytest.raises(HTTPException) as exc:
         await _invitar(email)
     assert exc.value.status_code == 409
+    assert motivo in exc.value.detail
     assert correo.sent_emails == []
     assert (await User.get(user.id)).role == role
 

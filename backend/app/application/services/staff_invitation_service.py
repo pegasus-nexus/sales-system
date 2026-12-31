@@ -16,6 +16,17 @@ class StaffInvitationConflictError(ValueError):
     """El correo ya pertenece a una cuenta que no se puede invitar."""
 
 
+def _conflict_message(email: str, role: UserRole) -> str:
+    owner = {
+        UserRole.CATALOGO_MERCHANT: "ya tiene un catálogo digital",
+        UserRole.SUPERADMIN: "ya es super administrador",
+    }.get(role, "ya se usa en la cuenta de una empresa")
+    return (
+        f"{email} {owner}. Por ahora cada correo sirve para un solo tipo de cuenta: "
+        "invítalo con otro correo."
+    )
+
+
 def is_invitation_pending(user: User) -> bool:
     """La persona aún no verificó su correo ni ha entrado nunca."""
     return not user.is_email_verified and user.last_active_at is None
@@ -64,11 +75,9 @@ class StaffInvitationService:
 
         user = matches[0]
         if len(matches) > 1 or user.role != UserRole.SUPERADMIN_STAFF:
-            raise StaffInvitationConflictError(
-                f"El correo {email} ya está registrado en otra cuenta. Usa uno distinto."
-            )
+            raise StaffInvitationConflictError(_conflict_message(email, user.role))
         if user.is_active and not is_invitation_pending(user):
-            raise StaffInvitationConflictError(f"{email} ya es colaborador y tiene su cuenta activa.")
+            raise StaffInvitationConflictError(f"{email} ya forma parte del equipo y puede entrar con su cuenta.")
 
         if not user.is_active:
             # Colaborador eliminado que se vuelve a invitar: empieza de cero.

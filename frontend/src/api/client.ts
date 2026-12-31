@@ -5,6 +5,8 @@ interface ClientConfig extends Omit<RequestInit, 'body'> {
     body?: unknown;
     /** La pantalla avisa por su cuenta si se corta la conexión: no se abre el modal de error del servidor. */
     handlesConnectionError?: boolean;
+    /** La pantalla muestra por su cuenta los avisos corregibles (4xx): no se abre un toast. */
+    handlesUserError?: boolean;
 }
 
 /** La petición no obtuvo respuesta. No se sabe si el servidor llegó a procesarla. */
@@ -89,14 +91,14 @@ function displayError(message: string, statusCode: number, retryFn?: () => void)
     }
 
     // 400, 409, 422 y otros → toast de advertencia amigable
-    toast.error(message);
+    toast.warning(message);
 }
 
 // ─── Client ───────────────────────────────────────────────────────────────────
 
 export async function client<T>(
     endpoint: string,
-    { body, handlesConnectionError = false, ...customConfig }: ClientConfig = {}
+    { body, handlesConnectionError = false, handlesUserError = false, ...customConfig }: ClientConfig = {}
 ): Promise<T> {
     const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
     // Con FormData el navegador pone el Content-Type (multipart con boundary).
@@ -151,7 +153,7 @@ export async function client<T>(
 
     if (!response.ok) {
         const { message, statusCode } = await parseApiError(response);
-        displayError(message, statusCode);
+        if (!handlesUserError || statusCode >= 500) displayError(message, statusCode);
         throw new Error(message);
     }
 
