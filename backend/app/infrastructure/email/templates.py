@@ -2,24 +2,40 @@
 Plantillas HTML responsivas y desacopladas para correos transaccionales de Pegasus.
 """
 
+from html import escape
+
 
 def render_activation_email(
     user_name: str,
     activation_url: str,
     business_name: str | None = None,
     expire_hours: int = 24,
+    invited: bool = False,
 ) -> tuple[str, str]:
     """
     Genera la plantilla HTML y la versión texto plano para activación de cuenta y definición de contraseña.
     """
     greeting_name = user_name.strip() if user_name else "Emprendedor(a)"
-    biz_context = (
-        f" para administrar <strong>{business_name}</strong>" if business_name else ""
+    biz_text = f" para administrar {business_name}" if business_name else ""
+    intro_text = (
+        "Te invitaron a colaborar en Pegasus SalesSystem."
+        if invited
+        else f"Gracias por registrarte en Pegasus SalesSystem{biz_text}."
     )
+    # Los nombres los escribe quien se registra: nunca van como HTML.
+    greeting_html = escape(greeting_name)
+    intro_html = (
+        "Te invitaron a colaborar en <strong>Pegasus SalesSystem</strong>."
+        if invited
+        else "Te damos la bienvenida a <strong>Pegasus SalesSystem</strong>"
+        + (f" para administrar <strong>{escape(business_name)}</strong>" if business_name else "")
+        + "."
+    )
+    purpose_html = "" if invited else "garantizar la seguridad de tu empresa y "
 
     text_content = (
         f"Hola {greeting_name},\n\n"
-        f"Gracias por registrarte en Pegasus SalesSystem{biz_context}.\n\n"
+        f"{intro_text}\n\n"
         f"Para verificar tu correo y crear tu contraseña segura, ingresa al siguiente enlace:\n"
         f"{activation_url}\n\n"
         f"Este enlace es válido por {expire_hours} horas. Si no realizaste esta solicitud, puedes ignorar este mensaje.\n\n"
@@ -136,10 +152,10 @@ def render_activation_email(
         <h1 class="title">Verificación de Cuenta</h1>
       </div>
       <div class="content">
-        <p class="greeting">¡Hola {greeting_name}!</p>
+        <p class="greeting">¡Hola {greeting_html}!</p>
         <p>
-          Te damos la bienvenida a <strong>Pegasus SalesSystem</strong>{biz_context}.
-          Para garantizar la seguridad de tu empresa y activar tu cuenta, haz clic en el botón a continuación para verificar tu correo electrónico y definir tu contraseña personal:
+          {intro_html}
+          Para {purpose_html}activar tu cuenta, haz clic en el botón a continuación para verificar tu correo electrónico y definir tu contraseña personal:
         </p>
         <div class="btn-container">
           <a href="{activation_url}" target="_blank" class="btn">

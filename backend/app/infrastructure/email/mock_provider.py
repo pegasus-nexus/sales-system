@@ -14,6 +14,8 @@ class MockEmailProvider(BaseEmailProvider):
     almacenando el historial de correos enviados en memoria para facilitar las aserciones de tests.
     """
 
+    delivers = False
+
     def __init__(self, should_succeed: bool = True):
         self.should_succeed = should_succeed
         self.sent_emails: list[dict[str, Any]] = []
