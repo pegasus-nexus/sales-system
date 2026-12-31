@@ -4,6 +4,7 @@ import re
 import secrets
 from datetime import UTC, datetime, timedelta
 
+from beanie import PydanticObjectId
 from fastapi import HTTPException, status
 
 from app.domain.models.account_token import AccountToken
@@ -21,6 +22,13 @@ from app.infrastructure.email.templates import render_activation_email
 from app.infrastructure.usernames import unique_username
 
 logger = logging.getLogger(__name__)
+
+
+def _cuenta_desactivada() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Esta cuenta está desactivada. Contacta al administrador.",
+    )
 
 
 def validate_password_complexity(password: str) -> None:
@@ -96,6 +104,8 @@ class AccountActivationService:
 
         # 1. Verificar si ya existe usuario activo y verificado con este correo
         existing_user = await User.find_one({"email": clean_email})
+        if existing_user and not existing_user.is_active:
+            raise _cuenta_desactivada()
         if (
             existing_user
             and existing_user.is_active
@@ -225,9 +235,21 @@ class AccountActivationService:
         token_doc = await AccountToken.find_one({"token_hash": token_hash})
 
         # 2. Localizar o aprovisionar usuario
-        user = await User.find_one({"email": clean_email})
+        if token_doc.user_id:
+            # El enlace se emitió para una cuenta concreta: nunca crea ni toca otra.
+            user = await User.get(PydanticObjectId(token_doc.user_id))
+            if not user or (user.email or "").lower() != clean_email.lower():
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Este enlace ya no es válido. Solicita uno nuevo.",
+                )
+        else:
+            user = await User.find_one({"email": clean_email})
 
         if user:
+            # Un enlace no devuelve el acceso a una cuenta eliminada.
+            if not user.is_active:
+                raise _cuenta_desactivada()
             # Control estricto de contraseñas repetidas
             validate_password_not_repeated(
                 new_password=password,
@@ -242,7 +264,6 @@ class AccountActivationService:
 
             user.hashed_password = get_password_hash(password)
             user.is_email_verified = True
-            user.is_active = True
             await user.save()
         else:
             # Aprovisionar nuevo Tenant si se indicó nombre comercial

@@ -2190,7 +2190,8 @@ export const deleteProveedor = (id: string) =>
 
 export const getSaasStaff = () => client<any[]>('/saas-staff/');
 
-export const createSaasStaff = (data: any) => client<any>('/saas-staff/', { method: 'POST', body: data });
+export const inviteSaasStaff = (data: { email: string; full_name?: string }) =>
+    client<{ email_sent: boolean; message: string }>('/saas-staff/invite', { method: 'POST', body: data });
 
 export const updateSaasStaff = (id: string, data: any) => client<any>(`/saas-staff/${id}`, { method: 'PUT', body: data });
 

@@ -116,7 +116,8 @@ export default function ActivateAccountPage() {
 
             setIsSuccess(true);
             setTimeout(() => {
-                navigate('/dashboard', { replace: true });
+                const isSaasTeam = res.role === 'SUPERADMIN' || res.role === 'SUPERADMIN_STAFF';
+                navigate(isSaasTeam ? '/admin' : '/dashboard', { replace: true });
             }, 1800);
         } catch (err: unknown) {
             const msg = err instanceof Error ? err.message : 'Error al activar tu cuenta.';
