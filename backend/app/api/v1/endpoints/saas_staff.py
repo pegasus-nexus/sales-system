@@ -202,6 +202,8 @@ async def update_saas_staff(
     if staff_in.full_name is not None:
         staff.full_name = staff_in.full_name
     if staff_in.email is not None:
+        if await username_taken(staff_in.email, exclude_id=staff.id):
+            raise HTTPException(status_code=400, detail="Este correo ya está en uso por otra cuenta.")
         staff.email = staff_in.email
     if staff_in.password:
         staff.hashed_password = get_password_hash(staff_in.password)

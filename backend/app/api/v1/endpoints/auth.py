@@ -67,7 +67,7 @@ async def login_for_access_token(request: Request, form_data: OAuth2PasswordRequ
 
 @router.get("/users/me")
 async def read_users_me(current_user: User = Depends(get_current_active_user)):
-    user_dict = current_user.model_dump()
+    user_dict = current_user.model_dump(exclude={"hashed_password", "password_history"})
     if current_user.tenant_id:
         from beanie import PydanticObjectId
 

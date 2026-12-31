@@ -1,6 +1,7 @@
 import asyncio
 import logging
 from datetime import UTC, datetime
+from decimal import Decimal
 
 from bson import ObjectId
 from fastapi import HTTPException
@@ -17,7 +18,7 @@ from app.domain.models.caja import (
 from app.domain.models.cliente import Cliente
 from app.domain.models.inventario import Inventario, InventoryLog, TipoMovimiento
 from app.domain.models.product import Product
-from app.domain.models.sale import PagoItem, Sale
+from app.domain.models.sale import EstadoPago, PagoItem, Sale
 from app.domain.models.user import User, UserRole
 from app.infrastructure.core.config import settings
 from app.infrastructure.db import get_client
@@ -125,10 +126,16 @@ class SalesAnulacionService:
 
                     sucursal_id = sale.sucursal_id
 
-                    # ── 0. Revertir la deuda de crédito (rechaza si ya tiene abonos) ──
+                    # ── 0. Deuda de crédito (rechaza si ya tiene abonos) ──
                     # Se busca por venta: el pago CREDITO no se guarda en sale.pagos.
                     from app.application.services.credito_service import CreditoService
-                    await CreditoService.revertir_deuda_por_anulacion(sale, current_user, motivo, session=session)
+                    new_sale_id = str(ObjectId())
+                    deuda_vigente = Decimal("0")
+                    if motivo == "ERROR_COBRO" and any(p.monto > 0 for p in sale.pagos):
+                        # Venta mixta: solo se corrige lo cobrado; lo fiado se sigue debiendo
+                        deuda_vigente = await CreditoService.trasladar_deuda(sale, new_sale_id, session=session)
+                    else:
+                        await CreditoService.revertir_deuda_por_anulacion(sale, current_user, motivo, session=session)
 
                     # ── 1. Revertir stock (siempre, por almacén específico del ítem) ──
                     for item in sale.items:
@@ -178,7 +185,6 @@ class SalesAnulacionService:
 
                     if sale.cliente_id:
                         from beanie.operators import Inc
-                        from bson import ObjectId
                         cid_obj = ObjectId(sale.cliente_id) if ObjectId.is_valid(sale.cliente_id) else sale.cliente_id
                         await Cliente.find_one(Cliente.id == cid_obj, session=session).update(
                             Inc({Cliente.total_compras: -sale.total}),
@@ -268,9 +274,7 @@ class SalesAnulacionService:
 
                     # ── 4. CLONAR Y CREAR NUEVA VENTA CON MÉTODO CORRECTO (Para ERROR_COBRO) ──
                     if motivo == "ERROR_COBRO":
-                        from bson import ObjectId
-
-                        new_sale_id = str(ObjectId())
+                        monto_cobrado = DecimalMoney(str(Decimal(str(sale.total)) - deuda_vigente))
 
                         for item in sale.items:
                             product = await Product.get(item.producto_id, session=session)
@@ -315,7 +319,7 @@ class SalesAnulacionService:
                                         referencia_id=new_sale_id
                                     ).create(session=session)
 
-                        new_pagos = [PagoItem(metodo=metodo_pago_correcto, monto=sale.total)]
+                        new_pagos = [PagoItem(metodo=metodo_pago_correcto, monto=monto_cobrado)]
 
                         new_sale = Sale(
                             id=ObjectId(new_sale_id),
@@ -325,6 +329,7 @@ class SalesAnulacionService:
                             items=sale.items,
                             total=sale.total,
                             pagos=new_pagos,
+                            estado_pago=EstadoPago.PARCIAL if deuda_vigente > 0 else EstadoPago.PAGADO,
                             descuento=sale.descuento,
                             cliente_id=sale.cliente_id,
                             cliente=sale.cliente,
@@ -340,7 +345,6 @@ class SalesAnulacionService:
 
                         if new_sale.cliente_id:
                             from beanie.operators import Inc, Set
-                            from bson import ObjectId
                             cid_obj = ObjectId(new_sale.cliente_id) if ObjectId.is_valid(new_sale.cliente_id) else new_sale.cliente_id
                             await Cliente.find_one(Cliente.id == cid_obj, session=session).update(
                                 Inc({Cliente.total_compras: new_sale.total}),
@@ -365,7 +369,7 @@ class SalesAnulacionService:
                                 cajero_name = cajero_info,
                                 subtipo     = subtipo,
                                 tipo        = "INGRESO",
-                                monto       = sale.total,
+                                monto       = monto_cobrado,
                                 descripcion = f"Corrección Ticket #{str(sale.id)[-6:].upper()}: Ingreso real vía {metodo_pago_correcto} — {notas or 'Error de cobro'}",
                                 sale_id     = new_sale_id,
                             ).create(session=session)
