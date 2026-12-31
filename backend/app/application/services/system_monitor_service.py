@@ -20,8 +20,13 @@ from app.infrastructure.monitoring.composite_notifier import CompositeAlertNotif
 from app.infrastructure.monitoring.telegram_notifier import (
     IAlertNotifier,
 )
+from app.infrastructure.usernames import exact_ci, username_taken
 
 logger = logging.getLogger("system.monitor.service")
+
+
+class AdminInviteConflictError(ValueError):
+    """El correo o el nombre de usuario de la invitación ya pertenece a otra cuenta."""
 
 
 class SystemMonitorService:
@@ -389,12 +394,27 @@ class SystemMonitorService:
         """Genera un enlace de un solo uso criptográficamente seguro para asignar contraseña."""
         clean_email = email.strip().lower()
 
-        # Validar o crear el usuario Superadmin si no existe
-        admin_user = await User.find_one(User.email == clean_email)
-        if not admin_user:
+        # El login no distingue mayúsculas ni tenant: se compara igual aquí.
+        email_matches = await User.find({"email": exact_ci(clean_email)}).to_list()
+        if any(u.role != UserRole.SUPERADMIN for u in email_matches):
+            raise AdminInviteConflictError(
+                f"El correo {clean_email} ya está registrado en una cuenta que no es Superadmin. "
+                "Usa otro correo para la invitación."
+            )
+
+        already_exists = bool(email_matches)
+        if already_exists:
+            admin_user = email_matches[0]
+        else:
+            username = clean_email.split("@")[0]
+            if await username_taken(username) or await username_taken(clean_email):
+                raise AdminInviteConflictError(
+                    f"El nombre de usuario '{username}' ya está en uso por otra cuenta. "
+                    "Usa un correo con otro nombre antes de la @."
+                )
             # Crear usuario inicial en modo pendiente de activación
             admin_user = User(
-                username=clean_email.split("@")[0],
+                username=username,
                 email=clean_email,
                 hashed_password=get_password_hash(secrets.token_urlsafe(24)),
                 role=UserRole.SUPERADMIN,
@@ -402,13 +422,16 @@ class SystemMonitorService:
             )
             await admin_user.insert()
 
+        # Correo tal como está guardado, para que el enlace encuentre la cuenta.
+        account_email = str(admin_user.email)
+
         raw_token = secrets.token_urlsafe(32)
         token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
         expires_at = datetime.now(UTC) + timedelta(hours=2)
 
         # Invalidar tokens anteriores pendientes
         old_tokens = await AdminPasswordSetupToken.find(
-            AdminPasswordSetupToken.email == clean_email,
+            AdminPasswordSetupToken.email == account_email,
             AdminPasswordSetupToken.used_at == None,
         ).to_list()
         for ot in old_tokens:
@@ -416,7 +439,7 @@ class SystemMonitorService:
             await ot.save()
 
         setup_doc = AdminPasswordSetupToken(
-            email=clean_email,
+            email=account_email,
             token_hash=token_hash,
             role=str(admin_user.role),
             expires_at=expires_at,
@@ -425,11 +448,17 @@ class SystemMonitorService:
         await setup_doc.insert()
 
         setup_url = f"{settings.FRONTEND_URL}/crear-password?token={raw_token}"
+        message = (
+            f"{account_email} ya es Superadmin: este enlace cambiará su contraseña actual."
+            if already_exists
+            else f"Enlace seguro generado exitosamente para {account_email}."
+        )
         return {
-            "email": clean_email,
+            "email": account_email,
             "setup_url": setup_url,
             "expires_at": expires_at.isoformat(),
-            "message": f"Enlace seguro generado exitosamente para {clean_email}.",
+            "already_exists": already_exists,
+            "message": message,
         }
 
     async def complete_admin_setup_password(self, raw_token: str, new_password: str) -> dict[str, Any]:
@@ -448,7 +477,11 @@ class SystemMonitorService:
         if not token_doc:
             raise ValueError("El enlace es inválido o ya ha sido utilizado.")
 
-        if token_doc.expires_at < now:
+        # MongoDB devuelve fechas UTC sin zona horaria.
+        expires_at = token_doc.expires_at
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=UTC)
+        if expires_at < now:
             raise ValueError("El enlace ha expirado. Solicita una nueva invitación.")
 
         admin_user = await User.find_one(User.email == token_doc.email)

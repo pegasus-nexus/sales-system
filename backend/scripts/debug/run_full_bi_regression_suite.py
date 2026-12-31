@@ -25,7 +25,7 @@ async def run_full_bi_regression_suite():
     if user and not user.tenant_id:
         user.tenant_id = "69cd7f0a8f3f6866d4cfbb62"
 
-    token = create_access_token(data={"sub": user.email})
+    token = create_access_token(data={"sub": str(user.id)})
     headers = {"Authorization": f"Bearer {token}"}
 
     transport = ASGITransport(app=app)

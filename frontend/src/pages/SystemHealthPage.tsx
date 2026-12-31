@@ -24,8 +24,9 @@ export default function SystemHealthPage() {
     const queryClient = useQueryClient();
     const [activeTab, setActiveTab] = useState<ActiveTab>('status');
     const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
-    const [inviteEmail, setInviteEmail] = useState('rodrigorayomartinez@gmail.com');
+    const [inviteEmail, setInviteEmail] = useState('');
     const [latestInviteUrl, setLatestInviteUrl] = useState<string | null>(null);
+    const [inviteWarning, setInviteWarning] = useState<string | null>(null);
     const [isTelegramHelpOpen, setIsTelegramHelpOpen] = useState(false);
 
     // Queries
@@ -87,12 +88,20 @@ export default function SystemHealthPage() {
 
     const inviteMut = useMutation({
         mutationFn: inviteAdminSetup,
+        onMutate: () => {
+            setLatestInviteUrl(null);
+            setInviteWarning(null);
+        },
         onSuccess: (data) => {
             setLatestInviteUrl(data.setup_url);
-            toast.success(data.message);
+            if (data.already_exists) {
+                setInviteWarning(data.message);
+            } else {
+                toast.success(data.message);
+            }
         },
         onError: (err: unknown) => {
-            toast.error(err instanceof Error ? err.message : 'Error al generar enlace');
+            setInviteWarning(err instanceof Error ? err.message : 'Error al generar enlace');
         },
     });
 
@@ -406,12 +415,19 @@ export default function SystemHealthPage() {
                         />
                         <button
                             onClick={() => inviteMut.mutate(inviteEmail)}
-                            disabled={inviteMut.isPending}
+                            disabled={inviteMut.isPending || !inviteEmail.trim()}
                             className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
                         >
                             {inviteMut.isPending ? 'Generando...' : 'Generar Enlace Seguro'}
                         </button>
                     </div>
+
+                    {inviteWarning && (
+                        <div role="alert" className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-start gap-2 text-xs text-amber-900">
+                            <AlertTriangle size={14} className="mt-0.5 shrink-0 text-amber-600" />
+                            <span>{inviteWarning}</span>
+                        </div>
+                    )}
 
                     {latestInviteUrl && (
                         <div className="p-4 bg-indigo-50/60 border border-indigo-100 rounded-xl space-y-2">

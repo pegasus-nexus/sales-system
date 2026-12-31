@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field, EmailStr, ConfigDict, field_validator
 from app.domain.models.user import User, UserRole
 from app.infrastructure.auth import get_current_active_user, get_password_hash, require_roles
+from app.infrastructure.usernames import username_taken
 from datetime import datetime
 
 router = APIRouter()
@@ -72,8 +73,7 @@ async def create_saas_staff(
     Create a new SUPERADMIN_STAFF user.
     """
     # Check if username or email already exists
-    existing_user = await User.find_one({"$or": [{"username": staff_in.username}, {"email": staff_in.email}]})
-    if existing_user:
+    if await username_taken(staff_in.username) or await username_taken(staff_in.email):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="User with this username or email already exists."

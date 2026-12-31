@@ -146,7 +146,7 @@ class CatalogoService:
         expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
         token = create_access_token(
             data={
-                "sub": user["username"],
+                "sub": user["id"],
                 "role": user["role"],
                 "tenant_id": tenant_id,
                 "sucursal_id": None
@@ -197,7 +197,7 @@ class CatalogoService:
             expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
             token = create_access_token(
                 data={
-                    "sub": existing_user["username"],
+                    "sub": existing_user["id"],
                     "role": existing_user.get("role", UserRole.CATALOGO_MERCHANT.value),
                     "tenant_id": tenant_id,
                     "sucursal_id": existing_user.get("sucursal_id")
@@ -247,7 +247,7 @@ class CatalogoService:
         expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
         token = create_access_token(
             data={
-                "sub": user["username"],
+                "sub": user["id"],
                 "role": user["role"],
                 "tenant_id": tenant_id,
                 "sucursal_id": None
