@@ -17,17 +17,26 @@ import {
   TrendingUp, 
   Play, 
   XCircle,
-  Calendar,
   FileSpreadsheet,
-  Settings
+  Settings,
+  Library,
+  ListChecks,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import LibroDiarioTab from '../components/contabilidad/LibroDiarioTab';
 import ConfiguracionContableTab from '../components/contabilidad/ConfiguracionContableTab';
+import LibroMayorTab from '../components/contabilidad/LibroMayorTab';
+import FiltrosContables from '../components/contabilidad/FiltrosContables';
+import SumasSaldosTab from '../components/contabilidad/SumasSaldosTab';
+import { BalanceMayorView, EstadoResultadosMayorView } from '../components/contabilidad/EstadosMayor';
+
+type Fuente = 'mayor' | 'operativo';
 
 const TAB_OPTIONS = [
   { id: 'plan', label: 'Plan de Cuentas', icon: BookOpen },
   { id: 'diario', label: 'Libro Diario (Asientos)', icon: FileSpreadsheet },
+  { id: 'mayor', label: 'Libro Mayor', icon: Library },
+  { id: 'sumas', label: 'Sumas y Saldos', icon: ListChecks },
   { id: 'resultados', label: 'Estado de Resultados', icon: FileText },
   { id: 'balance', label: 'Balance General', icon: Scale },
   { id: 'flujo', label: 'Flujo de Efectivo', icon: TrendingUp },
@@ -42,6 +51,9 @@ export default function ContabilidadPage() {
   const [fechaFin, setFechaFin] = useState(new Date().toISOString().split('T')[0]);
   const [fechaCorte, setFechaCorte] = useState(new Date().toISOString().split('T')[0]);
   const [sucursalId, setSucursalId] = useState<string>('');
+  // Fuente de EERR/Balance: el libro mayor (oficial) o el cálculo operativo (histórico previo al libro).
+  const [fuente, setFuente] = useState<Fuente>('mayor');
+  const [cuentaMayor, setCuentaMayor] = useState('');
 
   const queryClient = useQueryClient();
 
@@ -67,13 +79,13 @@ export default function ContabilidadPage() {
   const { data: estadoResultados, isLoading: isLoadingResultados } = useQuery({
     queryKey: ['estado-resultados', fechaInicio, fechaFin, sucursalId],
     queryFn: () => getEstadoResultados(rangoDiaBolivia(fechaInicio), rangoDiaBolivia(fechaFin, true), sucursalId || undefined),
-    enabled: activeTab === 'resultados',
+    enabled: activeTab === 'resultados' && fuente === 'operativo',
   });
 
   const { data: balanceGeneral, isLoading: isLoadingBalance } = useQuery({
     queryKey: ['balance-general', fechaCorte, sucursalId],
     queryFn: () => getBalanceGeneral(rangoDiaBolivia(fechaCorte, true), sucursalId || undefined),
-    enabled: activeTab === 'balance',
+    enabled: activeTab === 'balance' && fuente === 'operativo',
   });
 
   const { data: flujoEfectivo, isLoading: isLoadingFlujo } = useQuery({
@@ -96,64 +108,38 @@ export default function ContabilidadPage() {
   const formatBs = (num: number) => `Bs. ${num.toLocaleString('es-BO', { minimumFractionDigits: 2 })}`;
 
   const renderFiltros = (showRango: boolean, showCorte: boolean) => (
-    <div className="flex flex-wrap gap-4 items-end mb-6 p-4 bg-white rounded-2xl shadow-sm border border-gray-200">
-      {showRango && (
-        <>
-          <div>
-            <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Fecha Inicio</label>
-            <div className="relative">
-              <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
-              <input 
-                type="date" 
-                value={fechaInicio} 
-                onChange={(e) => setFechaInicio(e.target.value)} 
-                className="pl-10 pr-3 py-2 text-sm bg-white text-gray-900 border border-gray-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none" 
-              />
-            </div>
-          </div>
-          <div>
-            <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Fecha Fin</label>
-            <div className="relative">
-              <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
-              <input 
-                type="date" 
-                value={fechaFin} 
-                onChange={(e) => setFechaFin(e.target.value)} 
-                className="pl-10 pr-3 py-2 text-sm bg-white text-gray-900 border border-gray-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none" 
-              />
-            </div>
-          </div>
-        </>
-      )}
-      {showCorte && (
-        <div>
-          <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Fecha de Corte</label>
-          <div className="relative">
-            <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
-            <input 
-              type="date" 
-              value={fechaCorte} 
-              onChange={(e) => setFechaCorte(e.target.value)} 
-              className="pl-10 pr-3 py-2 text-sm bg-white text-gray-900 border border-gray-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none" 
-            />
-          </div>
-        </div>
-      )}
-      <div>
-        <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Sucursal</label>
-        <select 
-          value={sucursalId} 
-          onChange={(e) => setSucursalId(e.target.value)} 
-          className="px-3 py-2 text-sm bg-white text-gray-900 border border-gray-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none min-w-[200px]"
+    <FiltrosContables
+      showRango={showRango} showCorte={showCorte}
+      fechaInicio={fechaInicio} setFechaInicio={setFechaInicio}
+      fechaFin={fechaFin} setFechaFin={setFechaFin}
+      fechaCorte={fechaCorte} setFechaCorte={setFechaCorte}
+      sucursalId={sucursalId} setSucursalId={setSucursalId}
+      sucursales={sucursales}
+    />
+  );
+
+  const renderFuente = () => (
+    <div className="flex items-center gap-2 text-sm print:hidden">
+      <span className="text-xs font-bold text-gray-500 uppercase">Fuente</span>
+      {([['mayor', 'Libro mayor'], ['operativo', 'Operativo (histórico)']] as const).map(([id, label]) => (
+        <button
+          key={id}
+          onClick={() => setFuente(id)}
+          className={`px-3 py-1.5 rounded-xl font-bold border ${fuente === id ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'}`}
         >
-          <option value="">Todas las sucursales</option>
-          {sucursales?.map(s => (
-            <option key={s._id} value={s._id}>{s.nombre}</option>
-          ))}
-        </select>
-      </div>
+          {label}
+        </button>
+      ))}
+      {fuente === 'operativo' && (
+        <span className="text-xs text-amber-700">Calculado desde ventas y caja: úsalo para periodos anteriores al libro mayor.</span>
+      )}
     </div>
   );
+
+  const verCuentaEnMayor = (cuentaId: string) => {
+    setCuentaMayor(cuentaId);
+    setActiveTab('mayor');
+  };
 
   return (
     <div className="flex flex-col h-full bg-[#f2f4f7] p-6 max-w-7xl mx-auto w-full">
@@ -257,12 +243,36 @@ export default function ContabilidadPage() {
 
       {activeTab === 'diario' && <LibroDiarioTab />}
 
+      {activeTab === 'mayor' && (
+        <div className="flex flex-col gap-2">
+          {renderFiltros(true, false)}
+          <LibroMayorTab
+            key={`${fechaInicio}-${fechaFin}-${sucursalId}`}
+            desde={fechaInicio}
+            hasta={fechaFin}
+            sucursalId={sucursalId}
+            cuentaId={cuentaMayor}
+            onCuentaChange={setCuentaMayor}
+          />
+        </div>
+      )}
+
+      {activeTab === 'sumas' && (
+        <div className="flex flex-col gap-2">
+          {renderFiltros(true, false)}
+          <SumasSaldosTab desde={fechaInicio} hasta={fechaFin} sucursalId={sucursalId} onVerCuenta={verCuentaEnMayor} />
+        </div>
+      )}
+
       {activeTab === 'config' && <ConfiguracionContableTab />}
 
       {activeTab === 'resultados' && (
         <div className="flex flex-col gap-6">
           {renderFiltros(true, false)}
-          {isLoadingResultados ? (
+          {renderFuente()}
+          {fuente === 'mayor' ? (
+            <EstadoResultadosMayorView desde={fechaInicio} hasta={fechaFin} sucursalId={sucursalId} />
+          ) : isLoadingResultados ? (
              <p className="text-center text-gray-500 py-10">Cargando...</p>
           ) : estadoResultados ? (
             <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-8 w-full mx-auto print:shadow-none print:border-none print:p-0">
@@ -321,7 +331,10 @@ export default function ContabilidadPage() {
       {activeTab === 'balance' && (
         <div className="flex flex-col gap-6">
           {renderFiltros(false, true)}
-          {isLoadingBalance ? (
+          {renderFuente()}
+          {fuente === 'mayor' ? (
+            <BalanceMayorView corte={fechaCorte} sucursalId={sucursalId} />
+          ) : isLoadingBalance ? (
              <p className="text-center text-gray-500 py-10">Cargando...</p>
           ) : balanceGeneral ? (
             <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-8 w-full mx-auto print:shadow-none print:border-none print:p-0">

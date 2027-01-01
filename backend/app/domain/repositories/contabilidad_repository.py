@@ -29,7 +29,10 @@ class FiltroAsientos:
 
 class CuentaContableRepository(ABC):
     @abstractmethod
-    async def listar(self, tenant_id: str, session=None) -> list[CuentaContable]: ...
+    async def listar(
+        self, tenant_id: str, session=None, incluir_inactivas: bool = False
+    ) -> list[CuentaContable]:
+        """Plan ordenado por código. Los reportes incluyen inactivas (pueden tener historia)."""
 
     @abstractmethod
     async def por_codigos(
@@ -104,9 +107,24 @@ class AsientoContableRepository(ABC):
 
     @abstractmethod
     async def saldos_por_cuenta(
-        self, tenant_id: str, hasta: datetime | None = None, sucursal_id: str | None = None
+        self, tenant_id: str, hasta: datetime | None = None, sucursal_id: str | None = None,
+        desde: datetime | None = None, cuenta_ids: list[str] | None = None,
     ) -> dict[str, tuple]:
-        """{cuenta_id: (total_debe, total_haber)} desde el mayor, hasta una fecha."""
+        """{cuenta_id: (total_debe, total_haber)} desde el mayor, en [desde, hasta], opcionalmente solo esas cuentas."""
+
+    @abstractmethod
+    async def movimientos_mayor(
+        self, tenant_id: str, cuenta_ids: list[str], desde: datetime | None, hasta: datetime | None,
+        sucursal_id: str | None, skip: int, limit: int,
+    ) -> tuple[list[MayorMovimiento], int]:
+        """Movimientos de las cuentas en el rango, por fecha; y el total del rango."""
+
+    @abstractmethod
+    async def suma_primeros_movimientos(
+        self, tenant_id: str, cuenta_ids: list[str], desde: datetime | None, hasta: datetime | None,
+        sucursal_id: str | None, n: int,
+    ) -> tuple:
+        """(debe, haber) de los primeros `n` movimientos del rango (saldo arrastrado de páginas previas)."""
 
     @abstractmethod
     async def cadena(

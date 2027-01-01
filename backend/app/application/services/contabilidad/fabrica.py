@@ -11,6 +11,9 @@ from app.application.services.contabilidad.plan_cuentas_service import (
     PlanCuentasService,
 )
 from app.application.services.contabilidad.posting_service import PostingService
+from app.application.services.contabilidad.reportes_contables_service import (
+    ReportesContablesService,
+)
 from app.infrastructure.repositories.mongo_contabilidad_repository import (
     MongoAsientoContableRepository,
     MongoConfigContableRepository,
@@ -39,3 +42,7 @@ def posting_service() -> PostingService:
         secuencias=MongoSecuenciaContableRepository(),
         plan=plan_cuentas_service(),
     )
+
+
+def reportes_contables_service() -> ReportesContablesService:
+    return ReportesContablesService(MongoCuentaContableRepository(), repositorio_asientos())
