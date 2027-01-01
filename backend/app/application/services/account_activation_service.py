@@ -4,6 +4,7 @@ import re
 import secrets
 from datetime import UTC, datetime, timedelta
 
+from beanie import PydanticObjectId
 from fastapi import HTTPException, status
 
 from app.domain.models.account_token import AccountToken
@@ -18,8 +19,24 @@ from app.infrastructure.auth import (
 from app.infrastructure.core.config import settings
 from app.infrastructure.email.factory import EmailProviderFactory
 from app.infrastructure.email.templates import render_activation_email
+from app.infrastructure.usernames import exact_ci, unique_username, username_taken
 
 logger = logging.getLogger(__name__)
+
+
+def _cuenta_desactivada() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Esta cuenta está desactivada. Contacta al administrador.",
+    )
+
+
+def _correo_en_uso() -> HTTPException:
+    """El correo es el nombre de usuario de otra cuenta (p. ej. un admin de sucursal)."""
+    return HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="Este correo ya se usa para entrar a otra cuenta. Inicia sesión directamente.",
+    )
 
 
 def validate_password_complexity(password: str) -> None:
@@ -94,7 +111,11 @@ class AccountActivationService:
         clean_business = business_name.strip() if business_name else ""
 
         # 1. Verificar si ya existe usuario activo y verificado con este correo
-        existing_user = await User.find_one({"email": clean_email})
+        existing_user = await User.find_one({"email": exact_ci(clean_email)})
+        if not existing_user and await username_taken(clean_email):
+            raise _correo_en_uso()
+        if existing_user and not existing_user.is_active:
+            raise _cuenta_desactivada()
         if (
             existing_user
             and existing_user.is_active
@@ -224,9 +245,23 @@ class AccountActivationService:
         token_doc = await AccountToken.find_one({"token_hash": token_hash})
 
         # 2. Localizar o aprovisionar usuario
-        user = await User.find_one({"email": clean_email})
+        if token_doc.user_id:
+            # El enlace se emitió para una cuenta concreta: nunca crea ni toca otra.
+            user = await User.get(PydanticObjectId(token_doc.user_id))
+            if not user or (user.email or "").lower() != clean_email.lower():
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Este enlace ya no es válido. Solicita uno nuevo.",
+                )
+        else:
+            user = await User.find_one({"email": exact_ci(clean_email)})
+            if not user and await username_taken(clean_email):
+                raise _correo_en_uso()
 
         if user:
+            # Un enlace no devuelve el acceso a una cuenta eliminada.
+            if not user.is_active:
+                raise _cuenta_desactivada()
             # Control estricto de contraseñas repetidas
             validate_password_not_repeated(
                 new_password=password,
@@ -241,7 +276,6 @@ class AccountActivationService:
 
             user.hashed_password = get_password_hash(password)
             user.is_email_verified = True
-            user.is_active = True
             await user.save()
         else:
             # Aprovisionar nuevo Tenant si se indicó nombre comercial
@@ -261,13 +295,7 @@ class AccountActivationService:
 
             # Crear usuario principal ADMIN_MATRIZ
             new_hash = get_password_hash(password)
-            username = clean_email.split("@")[0].lower()
-            # Asegurar unicidad de username dentro del tenant
-            dup = await User.find_one(
-                {"tenant_id": tenant_id_str, "username": username}
-            )
-            if dup:
-                username = f"{username}_{secrets.token_hex(2)}"
+            username = await unique_username(clean_email.split("@")[0].lower())
 
             user = User(
                 username=username,
@@ -291,7 +319,7 @@ class AccountActivationService:
         access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
         access_token = create_access_token(
             data={
-                "sub": user.username,
+                "sub": str(user.id),
                 "role": user.role,
                 "tenant_id": user.tenant_id,
                 "sucursal_id": user.sucursal_id,

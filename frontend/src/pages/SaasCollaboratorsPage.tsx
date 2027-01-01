@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Users, Plus, Trash2, Mail, Lock, User as UserIcon, Shield, Copy, Check, Edit2, Eye, EyeOff } from 'lucide-react';
+import { Users, Plus, Trash2, Mail, Lock, User as UserIcon, Shield, Edit2, Eye, EyeOff, Send, Info } from 'lucide-react';
 import { toast } from 'sonner';
-import { getSaasStaff, createSaasStaff, updateSaasStaff, deleteSaasStaff } from '../api/api';
+import { getSaasStaff, inviteSaasStaff, updateSaasStaff, deleteSaasStaff } from '../api/api';
 import { useConfirm } from '../components/ConfirmModal';
 import { useErrorModal } from '../components/ErrorModal';
 
@@ -12,38 +12,37 @@ export default function SaasCollaboratorsPage() {
     const { showError } = useErrorModal();
 
     const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
-    const [showCreatePassword, setShowCreatePassword] = useState(false);
     const [showEditPassword, setShowEditPassword] = useState(false);
     const [editingStaff, setEditingStaff] = useState<{ id: string; full_name: string; email: string; password?: string } | null>(null);
-    const [createdCredentials, setCreatedCredentials] = useState<{ username: string; email: string; password: string; full_name: string } | null>(null);
-    const [formData, setFormData] = useState({
-        username: '',
-        email: '',
-        full_name: '',
-        password: ''
-    });
+    const [inviteNotice, setInviteNotice] = useState<string | null>(null);
+    const [formData, setFormData] = useState({ email: '', full_name: '' });
 
     const { data: staff = [], isLoading } = useQuery({
         queryKey: ['saas-staff'],
         queryFn: getSaasStaff
     });
 
-    const createMutation = useMutation({
-        mutationFn: createSaasStaff,
-        onSuccess: () => {
+    const inviteMutation = useMutation({
+        mutationFn: inviteSaasStaff,
+        onMutate: () => setInviteNotice(null),
+        onSuccess: (res) => {
             queryClient.invalidateQueries({ queryKey: ['saas-staff'] });
-            toast.success('Colaborador creado exitosamente');
-            setCreatedCredentials({
-                username: formData.username,
-                email: formData.email,
-                password: formData.password,
-                full_name: formData.full_name
-            });
             setIsCreateModalOpen(false);
-            setFormData({ username: '', email: '', full_name: '', password: '' });
+            setFormData({ email: '', full_name: '' });
+            if (res.email_sent) {
+                toast.success(res.message);
+            } else {
+                toast.warning(res.message, { duration: 10000 });
+            }
         },
-        onError: (error: any) => {
-            showError(error.message || 'Error al crear colaborador');
+        onError: (error: unknown) => {
+            const message = error instanceof Error ? error.message : 'No se pudo enviar la invitación.';
+            // Con el formulario abierto, el aviso va junto al correo para corregirlo ahí mismo.
+            if (isCreateModalOpen) {
+                setInviteNotice(message);
+            } else {
+                toast.warning(message);
+            }
         }
     });
 
@@ -84,7 +83,7 @@ export default function SaasCollaboratorsPage() {
 
     const handleCreate = (e: React.FormEvent) => {
         e.preventDefault();
-        createMutation.mutate(formData);
+        inviteMutation.mutate({ email: formData.email.trim(), full_name: formData.full_name.trim() || undefined });
     };
 
     if (isLoading) {
@@ -106,11 +105,11 @@ export default function SaasCollaboratorsPage() {
                     <p className="text-gray-500 mt-2 font-medium">Gestiona los colaboradores con acceso a la administración del sistema.</p>
                 </div>
                 <button
-                    onClick={() => setIsCreateModalOpen(true)}
+                    onClick={() => { setInviteNotice(null); setIsCreateModalOpen(true); }}
                     className="bg-black hover:bg-gray-800 text-white px-6 py-3 rounded-xl font-bold flex items-center gap-2 transition-all shadow-lg shadow-black/10 hover:shadow-black/20 hover:-translate-y-0.5 active:translate-y-0"
                 >
                     <Plus className="w-5 h-5" />
-                    Nuevo Colaborador
+                    Invitar Colaborador
                 </button>
             </div>
 
@@ -128,10 +127,28 @@ export default function SaasCollaboratorsPage() {
                         <tbody className="divide-y divide-gray-50">
                             {staff.map((s) => (
                                 <tr key={s._id} className="hover:bg-gray-50/50 transition-colors">
-                                    <td className="p-5 font-medium text-gray-900">{s.full_name}</td>
+                                    <td className="p-5 font-medium text-gray-900">
+                                        {s.full_name}
+                                        {s.invitation_pending && (
+                                            <span className="ml-2 inline-block px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-xs font-semibold whitespace-nowrap">
+                                                Invitación pendiente
+                                            </span>
+                                        )}
+                                    </td>
                                     <td className="p-5 text-gray-500">{s.username}</td>
                                     <td className="p-5 text-gray-500">{s.email}</td>
                                     <td className="p-5 text-right flex items-center justify-end gap-1">
+                                        {s.invitation_pending && (
+                                            <button
+                                                onClick={() => inviteMutation.mutate({ email: s.email })}
+                                                disabled={inviteMutation.isPending}
+                                                className="p-2 text-gray-400 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors disabled:opacity-50"
+                                                title="Reenviar invitación"
+                                                aria-label={`Reenviar invitación a ${s.email}`}
+                                            >
+                                                <Send className="w-5 h-5" />
+                                            </button>
+                                        )}
                                         <button
                                             onClick={() => setEditingStaff({ id: s._id, full_name: s.full_name, email: s.email, password: '' })}
                                             className="p-2 text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
@@ -171,7 +188,7 @@ export default function SaasCollaboratorsPage() {
                             <div className="flex justify-between items-center mb-6">
                                 <h2 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
                                     <Shield className="w-6 h-6 text-black" />
-                                    Nuevo Colaborador
+                                    Invitar Colaborador
                                 </h2>
                                 <button
                                     onClick={() => setIsCreateModalOpen(false)}
@@ -182,36 +199,9 @@ export default function SaasCollaboratorsPage() {
                             </div>
 
                             <form onSubmit={handleCreate} className="space-y-4">
-                                <div>
-                                    <label className="block text-sm font-semibold text-gray-700 mb-1.5">Nombre Completo</label>
-                                    <div className="relative">
-                                        <UserIcon className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
-                                        <input
-                                            type="text"
-                                            required
-                                            value={formData.full_name}
-                                            onChange={(e) => setFormData(prev => ({ ...prev, full_name: e.target.value }))}
-                                            className="w-full pl-11 pr-4 py-3 bg-gray-50 text-gray-900 placeholder:text-gray-400 border border-gray-200 focus:bg-white rounded-xl focus:ring-2 focus:ring-black focus:border-transparent transition-all outline-none font-medium"
-                                            placeholder="Ej. Juan Pérez"
-                                        />
-                                    </div>
-                                </div>
-                                
-                                <div>
-                                    <label className="block text-sm font-semibold text-gray-700 mb-1.5">Nombre de Usuario</label>
-                                    <div className="relative">
-                                        <UserIcon className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
-                                        <input
-                                            type="text"
-                                            required
-                                            value={formData.username}
-                                            onChange={(e) => setFormData(prev => ({ ...prev, username: e.target.value }))}
-                                            className="w-full pl-11 pr-4 py-3 bg-gray-50 text-gray-900 placeholder:text-gray-400 border border-gray-200 focus:bg-white rounded-xl focus:ring-2 focus:ring-black focus:border-transparent transition-all outline-none font-medium"
-                                            placeholder="Ej. juanperez"
-                                        />
-                                    </div>
-                                </div>
-
+                                <p className="text-sm text-gray-500">
+                                    Le enviaremos un enlace para verificar su correo y crear su propia contraseña. Tendrá acceso al panel de administración y podrá entrar a las cuentas de las empresas.
+                                </p>
                                 <div>
                                     <label className="block text-sm font-semibold text-gray-700 mb-1.5">Correo Electrónico</label>
                                     <div className="relative">
@@ -220,33 +210,31 @@ export default function SaasCollaboratorsPage() {
                                             type="email"
                                             required
                                             value={formData.email}
-                                            onChange={(e) => setFormData(prev => ({ ...prev, email: e.target.value }))}
+                                            onChange={(e) => { setInviteNotice(null); setFormData(prev => ({ ...prev, email: e.target.value })); }}
+                                            aria-describedby={inviteNotice ? 'invite-notice' : undefined}
                                             className="w-full pl-11 pr-4 py-3 bg-gray-50 text-gray-900 placeholder:text-gray-400 border border-gray-200 focus:bg-white rounded-xl focus:ring-2 focus:ring-black focus:border-transparent transition-all outline-none font-medium"
                                             placeholder="juan@ejemplo.com"
                                         />
                                     </div>
+                                    {inviteNotice && (
+                                        <div id="invite-notice" role="status" className="mt-2 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
+                                            <Info className="w-4 h-4 mt-0.5 shrink-0 text-amber-600" />
+                                            <span>{inviteNotice}</span>
+                                        </div>
+                                    )}
                                 </div>
 
                                 <div>
-                                    <label className="block text-sm font-semibold text-gray-700 mb-1.5">Contraseña</label>
+                                    <label className="block text-sm font-semibold text-gray-700 mb-1.5">Nombre (opcional)</label>
                                     <div className="relative">
-                                        <Lock className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
+                                        <UserIcon className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
                                         <input
-                                            type={showCreatePassword ? 'text' : 'password'}
-                                            required
-                                            value={formData.password}
-                                            onChange={(e) => setFormData(prev => ({ ...prev, password: e.target.value }))}
-                                            className="w-full pl-11 pr-12 py-3 bg-gray-50 text-gray-900 placeholder:text-gray-400 border border-gray-200 focus:bg-white rounded-xl focus:ring-2 focus:ring-black focus:border-transparent transition-all outline-none font-medium"
-                                            placeholder="Min. 8 caracteres, números y símbolos"
+                                            type="text"
+                                            value={formData.full_name}
+                                            onChange={(e) => setFormData(prev => ({ ...prev, full_name: e.target.value }))}
+                                            className="w-full pl-11 pr-4 py-3 bg-gray-50 text-gray-900 placeholder:text-gray-400 border border-gray-200 focus:bg-white rounded-xl focus:ring-2 focus:ring-black focus:border-transparent transition-all outline-none font-medium"
+                                            placeholder="Ej. Juan Pérez"
                                         />
-                                        <button
-                                            type="button"
-                                            onClick={() => setShowCreatePassword(prev => !prev)}
-                                            className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition-colors"
-                                            tabIndex={-1}
-                                        >
-                                            {showCreatePassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                                        </button>
                                     </div>
                                 </div>
 
@@ -260,70 +248,13 @@ export default function SaasCollaboratorsPage() {
                                     </button>
                                     <button
                                         type="submit"
-                                        disabled={createMutation.isPending}
+                                        disabled={inviteMutation.isPending}
                                         className="flex-1 bg-black text-white px-4 py-3 font-bold rounded-xl hover:bg-gray-800 transition-colors disabled:opacity-50 flex items-center justify-center"
                                     >
-                                        {createMutation.isPending ? 'Creando...' : 'Crear Colaborador'}
+                                        {inviteMutation.isPending ? 'Enviando...' : 'Enviar Invitación'}
                                     </button>
                                 </div>
                             </form>
-                        </div>
-                    </div>
-                </div>
-            )}
-            {/* Modal de Credenciales (Por única vez) */}
-            {createdCredentials && (
-                <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-                    <div className="bg-white rounded-[32px] w-full max-w-md overflow-hidden shadow-2xl animate-in fade-in zoom-in-95 duration-200">
-                        <div className="p-8">
-                            <div className="w-16 h-16 bg-emerald-50 text-emerald-600 rounded-full flex items-center justify-center mb-4 mx-auto">
-                                <Check className="w-8 h-8" />
-                            </div>
-                            <h2 className="text-2xl font-bold text-center text-gray-900 mb-2">
-                                ¡Colaborador Creado!
-                            </h2>
-                            <p className="text-sm text-gray-500 text-center mb-6">
-                                Copia estas credenciales de acceso ahora. Esta es la **única vez** que se mostrará la contraseña.
-                            </p>
-
-                            <div className="bg-gray-50 p-4 rounded-2xl border border-gray-100 space-y-3 mb-6 font-mono text-sm">
-                                <div>
-                                    <span className="text-gray-400 block text-xs font-sans font-semibold uppercase">Nombre</span>
-                                    <span className="text-gray-900 font-bold">{createdCredentials.full_name}</span>
-                                </div>
-                                <div>
-                                    <span className="text-gray-400 block text-xs font-sans font-semibold uppercase">Usuario</span>
-                                    <span className="text-gray-900 font-bold">{createdCredentials.username}</span>
-                                </div>
-                                <div>
-                                    <span className="text-gray-400 block text-xs font-sans font-semibold uppercase">Email</span>
-                                    <span className="text-gray-900 font-bold">{createdCredentials.email}</span>
-                                </div>
-                                <div>
-                                    <span className="text-gray-400 block text-xs font-sans font-semibold uppercase">Contraseña</span>
-                                    <span className="text-emerald-600 font-bold">{createdCredentials.password}</span>
-                                </div>
-                            </div>
-
-                            <div className="space-y-3">
-                                <button
-                                    onClick={() => {
-                                        const text = `Credenciales de Acceso SaaS:\nNombre: ${createdCredentials.full_name}\nUsuario: ${createdCredentials.username}\nEmail: ${createdCredentials.email}\nContraseña: ${createdCredentials.password}\nLink: ${window.location.origin}/login`;
-                                        navigator.clipboard.writeText(text);
-                                        toast.success('Credenciales copiadas al portapapeles');
-                                    }}
-                                    className="w-full bg-black text-white py-3.5 px-4 rounded-xl font-bold hover:bg-gray-800 transition-colors flex items-center justify-center gap-2 shadow-lg shadow-black/10"
-                                >
-                                    <Copy className="w-5 h-5" />
-                                    Copiar Credenciales
-                                </button>
-                                <button
-                                    onClick={() => setCreatedCredentials(null)}
-                                    className="w-full bg-gray-100 text-gray-700 py-3 px-4 rounded-xl font-bold hover:bg-gray-200 transition-colors text-center"
-                                >
-                                    Entendido / Cerrar
-                                </button>
-                            </div>
                         </div>
                     </div>
                 </div>

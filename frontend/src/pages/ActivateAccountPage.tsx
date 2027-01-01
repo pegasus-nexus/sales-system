@@ -13,7 +13,7 @@ import {
     ArrowRight,
     AlertTriangle
 } from 'lucide-react';
-import { verifyActivationToken, completeAccountActivation, getMe } from '../api/api';
+import { verifyActivationToken, completeAccountActivation, getMeWithToken } from '../api/api';
 import { useAuthStore } from '../store/authStore';
 
 export default function ActivateAccountPage() {
@@ -98,10 +98,9 @@ export default function ActivateAccountPage() {
                 password_confirm: passwordConfirm,
             });
 
-            // Guardar token temporalmente en cliente y obtener perfil completo
-            localStorage.setItem('token', res.access_token);
+            // Obtener el perfil completo antes de guardar la sesión
             try {
-                const userProfile = await getMe();
+                const userProfile = await getMeWithToken(res.access_token);
                 login(res.access_token, userProfile);
             } catch {
                 // Fallback con datos devueltos
@@ -116,7 +115,8 @@ export default function ActivateAccountPage() {
 
             setIsSuccess(true);
             setTimeout(() => {
-                navigate('/dashboard', { replace: true });
+                const isSaasTeam = res.role === 'SUPERADMIN' || res.role === 'SUPERADMIN_STAFF';
+                navigate(isSaasTeam ? '/admin' : '/dashboard', { replace: true });
             }, 1800);
         } catch (err: unknown) {
             const msg = err instanceof Error ? err.message : 'Error al activar tu cuenta.';

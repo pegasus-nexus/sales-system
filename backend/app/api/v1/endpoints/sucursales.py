@@ -5,6 +5,7 @@ import re
 from app.domain.models.sucursal import Sucursal, TipoSucursal
 from app.domain.models.user import User, UserRole
 from app.infrastructure.auth import get_current_active_user, get_password_hash
+from app.infrastructure.usernames import username_taken
 
 router = APIRouter()
 
@@ -96,7 +97,7 @@ async def create_sucursal(
 
     # Validate username is not taken
     admin_username_lower = data.admin_username.lower()
-    if await User.find_one({"username": re.compile(f"^{re.escape(admin_username_lower)}$", re.IGNORECASE)}):
+    if await username_taken(admin_username_lower):
         raise HTTPException(status_code=400, detail=f"Username '{data.admin_username}' already exists")
 
     # 1. Create the Sucursal

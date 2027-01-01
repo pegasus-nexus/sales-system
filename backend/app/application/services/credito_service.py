@@ -87,9 +87,9 @@ class CreditoService:
         return SubtipoMovimiento.INGRESO_QR  # QR y TRANSFERENCIA
 
     @staticmethod
-    async def revertir_deuda_por_anulacion(sale: Sale, user: User, motivo: str, session=None) -> Optional[Deuda]:
+    async def _deuda_sin_abonos(sale: Sale, session=None) -> Optional[Deuda]:
         """
-        Cancela la deuda originada por una venta que se está anulando.
+        Deuda vigente de una venta que se está anulando, o None si no tiene.
         Si el cliente ya abonó, rechaza la anulación: primero hay que anular el abono.
         """
         deuda = await Deuda.find_one({
@@ -99,11 +99,37 @@ class CreditoService:
         if not deuda or deuda.estado == EstadoDeuda.ANULADA:
             return None
 
-        pendiente = Decimal(str(deuda.saldo_pendiente))
-        abonado = Decimal(str(deuda.monto_original)) - pendiente
+        abonado = Decimal(str(deuda.monto_original)) - Decimal(str(deuda.saldo_pendiente))
         if abonado > Decimal("0"):
             raise HTTPException(status_code=400, detail=VentasErrors.venta_con_abonos(abonado))
+        return deuda
 
+    @staticmethod
+    async def trasladar_deuda(sale: Sale, nueva_sale_id: str, session=None) -> Decimal:
+        """
+        Pasa la deuda de una venta a la que la reemplaza al corregir el método de pago.
+        El cliente sigue debiendo lo mismo, desde la misma fecha. Devuelve el monto que debe.
+        """
+        deuda = await CreditoService._deuda_sin_abonos(sale, session)
+        if not deuda:
+            return Decimal("0")
+
+        deuda.sale_id = nueva_sale_id
+        deuda.updated_at = datetime.now(timezone.utc)
+        await deuda.save(session=session)
+        await TransaccionCredito.find(
+            {"tenant_id": sale.tenant_id, "sale_id": str(sale.id), "tipo": "CARGO"}, session=session
+        ).update({"$set": {"sale_id": nueva_sale_id}}, session=session)
+        return Decimal(str(deuda.saldo_pendiente))
+
+    @staticmethod
+    async def revertir_deuda_por_anulacion(sale: Sale, user: User, motivo: str, session=None) -> Optional[Deuda]:
+        """Cancela la deuda originada por una venta que se está anulando."""
+        deuda = await CreditoService._deuda_sin_abonos(sale, session)
+        if not deuda:
+            return None
+
+        pendiente = Decimal(str(deuda.saldo_pendiente))
         ahora = datetime.now(timezone.utc)
         cuenta = await CuentaCredito.get(deuda.cuenta_id, session=session)
         if cuenta:

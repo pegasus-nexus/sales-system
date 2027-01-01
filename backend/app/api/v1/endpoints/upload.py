@@ -12,6 +12,8 @@ import cloudinary.uploader
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Depends
 from pymongo import UpdateOne, InsertOne
 from bson.objectid import ObjectId
+from app.api.v1.endpoints.catalogo import get_catalogo_service
+from app.application.services.catalogo_service import CatalogoService
 from app.db import get_raw_db
 from app.infrastructure.core.config import settings
 from app.core.config import BUSINESS_TIMEZONE
@@ -425,13 +427,16 @@ async def importar(
 @router.post("/upload")
 async def upload_image(
     file: UploadFile = File(...),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    catalogo_service: CatalogoService = Depends(get_catalogo_service)
 ):
     if not settings.CLOUDINARY_CLOUD_NAME:
         raise HTTPException(status_code=500, detail="Cloudinary no esta configurado en el servidor")
 
     if not file.content_type.startswith("image/"):
         raise HTTPException(status_code=400, detail="El archivo debe ser una imagen")
+
+    await catalogo_service.validate_image_size(current_user.tenant_id, file.size or 0)
 
     try:
         cloudinary.config(

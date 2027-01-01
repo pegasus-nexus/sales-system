@@ -1,12 +1,17 @@
 import React, { useState, useEffect } from 'react';
-import { X, Upload, Loader2, Sparkles, Image as ImageIcon } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
-import { uploadCatalogImage } from '../../api/catalogoApi';
+import { ConnectionError } from '../../api/client';
+import { MAX_FEATURED_PRODUCTS, uploadCatalogImage } from '../../api/catalogoApi';
 import type { 
     CatalogoProducto, 
     CatalogoProductoCreate, 
     CatalogoProductoUpdate 
 } from '../../api/catalogoApi';
+import { squarePhoto } from '../../utils/catalogImages';
+import CatalogPhotosField, { type CatalogPhoto } from './CatalogPhotosField';
+import { INPUT, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from './panel/styles';
+import Sheet from './tienda/Sheet';
 
 interface Props {
     isOpen: boolean;
@@ -14,24 +19,31 @@ interface Props {
     onSaved: () => void;
     productToEdit?: CatalogoProducto | null;
     currencySymbol?: string;
+    /** Productos destacados que ya tiene el catálogo */
+    featuredCount?: number;
+    /** Categorías ya usadas, para sugerirlas */
+    categories?: string[];
 }
+
+const CONNECTION_TOAST = 'catalog-product-connection';
 
 export default function CatalogoProductModal({
     isOpen,
     onClose,
     onSaved,
     productToEdit,
-    currencySymbol = 'Bs.'
+    currencySymbol = 'Bs.',
+    featuredCount = 0,
+    categories = []
 }: Props) {
     const [title, setTitle] = useState('');
     const [description, setDescription] = useState('');
     const [price, setPrice] = useState<string>('');
     const [category, setCategory] = useState('General');
-    const [imageUrl, setImageUrl] = useState('');
+    const [photos, setPhotos] = useState<CatalogPhoto[]>([]);
     const [isAvailable, setIsAvailable] = useState(true);
     const [isFeatured, setIsFeatured] = useState(false);
 
-    const [isUploading, setIsUploading] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
 
     useEffect(() => {
@@ -40,7 +52,7 @@ export default function CatalogoProductModal({
             setDescription(productToEdit.description || '');
             setPrice(productToEdit.price.toString());
             setCategory(productToEdit.category || 'General');
-            setImageUrl(productToEdit.images?.[0] || '');
+            setPhotos(productToEdit.images.map((url) => ({ id: url, preview: url, fit: 'cover' })));
             setIsAvailable(productToEdit.is_available);
             setIsFeatured(productToEdit.is_featured);
         } else {
@@ -48,7 +60,7 @@ export default function CatalogoProductModal({
             setDescription('');
             setPrice('');
             setCategory('General');
-            setImageUrl('');
+            setPhotos([]);
             setIsAvailable(true);
             setIsFeatured(false);
         }
@@ -56,20 +68,19 @@ export default function CatalogoProductModal({
 
     if (!isOpen) return null;
 
-    const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
+    const isFeaturedFull = featuredCount >= MAX_FEATURED_PRODUCTS && !productToEdit?.is_featured;
 
-        setIsUploading(true);
-        try {
-            const url = await uploadCatalogImage(file);
-            setImageUrl(url);
-            toast.success('Foto subida con éxito');
-        } catch {
-            toast.error('Error al subir la imagen.');
-        } finally {
-            setIsUploading(false);
+    /** Sube las fotos nuevas y las conserva como subidas, para no repetirlas si falla el guardado. */
+    const uploadPhotos = async (): Promise<string[]> => {
+        const current = [...photos];
+        for (const [index, photo] of current.entries()) {
+            if (!photo.file) continue;
+            const url = await uploadCatalogImage(await squarePhoto(photo.file, photo.fit));
+            URL.revokeObjectURL(photo.preview);
+            current[index] = { id: url, preview: url, fit: 'cover' };
+            setPhotos([...current]);
         }
+        return current.map((photo) => photo.preview);
     };
 
     const handleSubmit = async (e: React.FormEvent) => {
@@ -83,14 +94,15 @@ export default function CatalogoProductModal({
         setIsSaving(true);
         try {
             const { createCatalogProduct, updateCatalogProduct } = await import('../../api/catalogoApi');
+            const images = await uploadPhotos();
 
             if (productToEdit) {
                 const updateData: CatalogoProductoUpdate = {
                     title: title.trim(),
-                    description: description.trim() || undefined,
+                    description: description.trim(),
                     price: numPrice,
                     category: category.trim() || 'General',
-                    images: imageUrl ? [imageUrl] : [],
+                    images,
                     is_available: isAvailable,
                     is_featured: isFeatured,
                 };
@@ -103,7 +115,7 @@ export default function CatalogoProductModal({
                     price: numPrice,
                     currency_symbol: currencySymbol,
                     category: category.trim() || 'General',
-                    images: imageUrl ? [imageUrl] : [],
+                    images,
                     is_available: isAvailable,
                     is_featured: isFeatured,
                 };
@@ -111,9 +123,18 @@ export default function CatalogoProductModal({
                 toast.success('Producto creado y visible en tu catálogo');
             }
 
+            toast.dismiss(CONNECTION_TOAST);
             onSaved();
             onClose();
         } catch (err: unknown) {
+            if (err instanceof ConnectionError) {
+                toast.error('Se cortó la conexión y no pudimos confirmar el guardado.', {
+                    description: `Tus datos y fotos siguen aquí. Revisa tu internet y toca "${productToEdit ? 'Guardar cambios' : 'Agregar producto'}" otra vez.`,
+                    duration: 10000,
+                    id: CONNECTION_TOAST,
+                });
+                return;
+            }
             const msg = err instanceof Error ? err.message : 'Error al guardar producto';
             toast.error(msg);
         } finally {
@@ -122,181 +143,138 @@ export default function CatalogoProductModal({
     };
 
     return (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-            <div className="bg-white rounded-3xl max-w-lg w-full overflow-hidden shadow-2xl border border-slate-200 animate-in zoom-in-95 duration-150 flex flex-col max-h-[90vh]">
-                {/* Header */}
-                <div className="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between">
-                    <div>
-                        <h3 className="text-base font-bold text-gray-900">
-                            {productToEdit ? 'Editar Producto del Catálogo' : 'Nuevo Producto para Catálogo'}
-                        </h3>
-                        <p className="text-xs text-slate-500">
-                            Llena los datos para mostrar este producto a tus clientes.
-                        </p>
-                    </div>
-                    <button
-                        onClick={onClose}
-                        className="p-2 text-slate-400 hover:text-slate-600 rounded-xl hover:bg-slate-100 cursor-pointer"
-                    >
-                        <X size={20} />
-                    </button>
+        <Sheet label={productToEdit ? 'Editar producto' : 'Nuevo producto'} onClose={onClose} dismissible={false} className="sm:max-w-xl">
+            <h2 className="border-b border-slate-200 px-5 py-4.5 text-lg font-bold">
+                {productToEdit ? 'Editar producto' : 'Nuevo producto'}
+            </h2>
+
+            <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+                {/* El scroll va en un div: un fieldset con scroll deja ver su contenido debajo de los botones */}
+                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+                    <fieldset disabled={isSaving} className="min-w-0 space-y-5 p-5">
+                        <CatalogPhotosField
+                            photos={photos}
+                            onChange={setPhotos}
+                            title={title}
+                            priceLabel={`${productToEdit?.currency_symbol || currencySymbol} ${(parseFloat(price) || 0).toFixed(2)}`}
+                            disabled={isSaving}
+                        />
+
+                        <div>
+                            <label htmlFor="product-title" className={LABEL}>
+                                Nombre
+                            </label>
+                            <input
+                                id="product-title"
+                                type="text"
+                                required
+                                minLength={2}
+                                maxLength={150}
+                                autoComplete="off"
+                                value={title}
+                                onChange={(e) => setTitle(e.target.value)}
+                                placeholder="Ej. Torta de tres leches"
+                                className={INPUT}
+                            />
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-3">
+                            <div className="min-w-0">
+                                <label htmlFor="product-price" className={LABEL}>
+                                    Precio ({currencySymbol})
+                                </label>
+                                <input
+                                    id="product-price"
+                                    type="number"
+                                    inputMode="decimal"
+                                    step="any"
+                                    min="0"
+                                    required
+                                    value={price}
+                                    onChange={(e) => setPrice(e.target.value)}
+                                    placeholder="0.00"
+                                    className={`${INPUT} font-semibold`}
+                                />
+                            </div>
+                            <div className="min-w-0">
+                                <label htmlFor="product-category" className={LABEL}>
+                                    Categoría
+                                </label>
+                                <input
+                                    id="product-category"
+                                    type="text"
+                                    maxLength={60}
+                                    list="product-categories"
+                                    autoComplete="off"
+                                    value={category}
+                                    onChange={(e) => setCategory(e.target.value)}
+                                    placeholder="Ej. Tortas"
+                                    className={INPUT}
+                                />
+                                <datalist id="product-categories">
+                                    {categories.map((name) => (
+                                        <option key={name} value={name} />
+                                    ))}
+                                </datalist>
+                            </div>
+                        </div>
+
+                        <div>
+                            <label htmlFor="product-description" className={LABEL}>
+                                Descripción (opcional)
+                            </label>
+                            <textarea
+                                id="product-description"
+                                rows={3}
+                                maxLength={1000}
+                                value={description}
+                                onChange={(e) => setDescription(e.target.value)}
+                                placeholder="Ingredientes, tallas, medidas..."
+                                className={`${INPUT} resize-none`}
+                            />
+                        </div>
+
+                        <div className="divide-y divide-slate-200 rounded-xl ring-1 ring-slate-200">
+                            <label className="flex min-h-12 cursor-pointer items-center justify-between gap-3 px-4 py-2 text-sm font-medium">
+                                Visible en tu tienda
+                                <input
+                                    type="checkbox"
+                                    checked={isAvailable}
+                                    onChange={(e) => setIsAvailable(e.target.checked)}
+                                    className="size-5 cursor-pointer accent-indigo-600"
+                                />
+                            </label>
+                            <label className={`flex min-h-12 items-center justify-between gap-3 px-4 py-2 text-sm font-medium ${isFeaturedFull ? '' : 'cursor-pointer'}`}>
+                                <span>
+                                    Destacar al inicio
+                                    {isFeaturedFull && (
+                                        <span className="block text-xs font-normal text-slate-600">
+                                            Ya tienes {MAX_FEATURED_PRODUCTS} productos destacados. Quita uno para destacar este.
+                                        </span>
+                                    )}
+                                </span>
+                                <input
+                                    type="checkbox"
+                                    checked={isFeatured}
+                                    disabled={isFeaturedFull}
+                                    onChange={(e) => setIsFeatured(e.target.checked)}
+                                    className="size-5 cursor-pointer accent-indigo-600"
+                                />
+                            </label>
+                        </div>
+                    </fieldset>
                 </div>
 
-                {/* Form Body */}
-                <form onSubmit={handleSubmit} className="p-4 sm:p-5 overflow-y-auto space-y-4 flex-1">
-                    {/* Image Preview & Upload */}
-                    <div>
-                        <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                            Foto del Producto
-                        </label>
-                        <div className="flex items-center gap-4">
-                            <div className="w-24 h-24 rounded-2xl bg-slate-100 border border-slate-200 overflow-hidden shrink-0 flex items-center justify-center relative">
-                                {imageUrl ? (
-                                    <img src={imageUrl} alt="Preview" className="w-full h-full object-cover" />
-                                ) : (
-                                    <ImageIcon size={32} className="text-slate-400" />
-                                )}
-                                {isUploading && (
-                                    <div className="absolute inset-0 bg-black/40 flex items-center justify-center text-white">
-                                        <Loader2 size={24} className="animate-spin" />
-                                    </div>
-                                )}
-                            </div>
-
-                            <div className="flex-1 space-y-2">
-                                <label className="inline-flex items-center gap-2 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer transition-colors shadow-xs">
-                                    <Upload size={14} />
-                                    <span>{imageUrl ? 'Cambiar Foto' : 'Subir Foto'}</span>
-                                    <input
-                                        type="file"
-                                        accept="image/*"
-                                        onChange={handleFileChange}
-                                        disabled={isUploading}
-                                        className="hidden"
-                                    />
-                                </label>
-                                {imageUrl && (
-                                    <button
-                                        type="button"
-                                        onClick={() => setImageUrl('')}
-                                        className="block text-xs text-rose-600 hover:underline font-semibold"
-                                    >
-                                        Quitar foto
-                                    </button>
-                                )}
-                                <p className="text-[11px] text-slate-500">
-                                    JPG o PNG. Se optimiza automáticamente en la nube.
-                                </p>
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* Title */}
-                    <div>
-                        <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                            Nombre del Producto *
-                        </label>
-                        <input
-                            type="text"
-                            required
-                            value={title}
-                            onChange={(e) => setTitle(e.target.value)}
-                            placeholder="Ej. Torta de Tres Leches"
-                            className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-gray-900 bg-white placeholder-slate-400 text-xs sm:text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
-                        />
-                    </div>
-
-                    {/* Price & Category */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div>
-                            <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                                Precio ({currencySymbol}) *
-                            </label>
-                            <input
-                                type="number"
-                                step="0.5"
-                                min="0"
-                                required
-                                value={price}
-                                onChange={(e) => setPrice(e.target.value)}
-                                placeholder="0.00"
-                                className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-gray-900 bg-white placeholder-slate-400 text-xs sm:text-sm focus:ring-2 focus:ring-indigo-500 outline-none font-bold"
-                            />
-                        </div>
-                        <div>
-                            <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                                Categoría
-                            </label>
-                            <input
-                                type="text"
-                                value={category}
-                                onChange={(e) => setCategory(e.target.value)}
-                                placeholder="Ej. Tortas, Postres, Ropa"
-                                className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-gray-900 bg-white placeholder-slate-400 text-xs sm:text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
-                            />
-                        </div>
-                    </div>
-
-                    {/* Description */}
-                    <div>
-                        <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                            Descripción / Detalles
-                        </label>
-                        <textarea
-                            rows={3}
-                            value={description}
-                            onChange={(e) => setDescription(e.target.value)}
-                            placeholder="Describe ingredientes, tallas, porciones o detalles clave para tus clientes..."
-                            className="w-full px-3 py-2 rounded-xl border border-slate-300 text-gray-900 bg-white placeholder-slate-400 text-xs focus:ring-2 focus:ring-indigo-500 outline-none resize-none"
-                        />
-                    </div>
-
-                    {/* Switches */}
-                    <div className="pt-2 border-t border-slate-100 flex flex-col sm:flex-row gap-4">
-                        <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
-                            <input
-                                type="checkbox"
-                                checked={isAvailable}
-                                onChange={(e) => setIsAvailable(e.target.checked)}
-                                className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500"
-                            />
-                            <span>Disponible para la venta</span>
-                        </label>
-
-                        <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
-                            <input
-                                type="checkbox"
-                                checked={isFeatured}
-                                onChange={(e) => setIsFeatured(e.target.checked)}
-                                className="w-4 h-4 rounded text-amber-500 focus:ring-amber-400"
-                            />
-                            <span className="flex items-center gap-1">
-                                <Sparkles size={12} className="text-amber-500" />
-                                Producto Destacado
-                            </span>
-                        </label>
-                    </div>
-
-                    {/* Footer Buttons */}
-                    <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-2">
-                        <button
-                            type="button"
-                            onClick={onClose}
-                            className="py-2.5 px-4 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
-                        >
-                            Cancelar
-                        </button>
-                        <button
-                            type="submit"
-                            disabled={isSaving || isUploading}
-                            className="py-2.5 px-5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-md shadow-indigo-600/20 flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50"
-                        >
-                            {isSaving && <Loader2 size={14} className="animate-spin" />}
-                            <span>{productToEdit ? 'Guardar Cambios' : 'Crear Producto'}</span>
-                        </button>
-                    </div>
-                </form>
-            </div>
-        </div>
+                <div className="flex gap-3 border-t border-slate-200 p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:justify-end">
+                    <button type="button" onClick={onClose} disabled={isSaving} className={SECONDARY_BUTTON}>
+                        Cancelar
+                    </button>
+                    <button type="submit" disabled={isSaving} className={`flex-1 sm:flex-none ${PRIMARY_BUTTON}`}>
+                        {isSaving && <Loader2 size={16} className="animate-spin" />}
+                        {isSaving ? 'Guardando...' : productToEdit ? 'Guardar cambios' : 'Agregar producto'}
+                    </button>
+                </div>
+            </form>
+        </Sheet>
     );
 }

@@ -1,5 +1,9 @@
-import { client, BASE_URL } from './client';
+import { toast } from 'sonner';
+import { client, BASE_URL, ConnectionError } from './client';
 import { useAuthStore } from '../store/authStore';
+
+/** Máximo de productos fijados al inicio del catálogo (igual que en el backend). */
+export const MAX_FEATURED_PRODUCTS = 3;
 
 export interface CatalogoRegisterRequest {
     first_name: string;
@@ -44,6 +48,14 @@ export interface CatalogoConfig {
     is_active: boolean;
     created_at: string;
     updated_at: string;
+    /** Si tiene fecha, el enlace no se puede cambiar hasta entonces. */
+    slug_change_available_at?: string | null;
+}
+
+export interface CatalogoSlugCheck {
+    slug: string;
+    available: boolean;
+    suggestion?: string | null;
 }
 
 export interface CatalogoProducto {
@@ -143,6 +155,20 @@ export async function updateMyCatalogConfig(data: Partial<CatalogoConfig>): Prom
     return client<CatalogoConfig>('/catalogo/config', {
         method: 'PUT',
         body: data,
+        handlesConnectionError: true,
+    });
+}
+
+export async function checkMyCatalogSlug(text: string): Promise<CatalogoSlugCheck> {
+    return client<CatalogoSlugCheck>(`/catalogo/slug/check?text=${encodeURIComponent(text)}`, {
+        method: 'GET',
+    });
+}
+
+export async function changeMyCatalogSlug(slug: string): Promise<CatalogoConfig> {
+    return client<CatalogoConfig>('/catalogo/slug', {
+        method: 'PUT',
+        body: { slug },
     });
 }
 
@@ -156,6 +182,7 @@ export async function createCatalogProduct(data: CatalogoProductoCreate): Promis
     return client<CatalogoProducto>('/catalogo/productos', {
         method: 'POST',
         body: data,
+        handlesConnectionError: true,
     });
 }
 
@@ -163,6 +190,7 @@ export async function updateCatalogProduct(productId: string, data: CatalogoProd
     return client<CatalogoProducto>(`/catalogo/productos/${productId}`, {
         method: 'PUT',
         body: data,
+        handlesConnectionError: true,
     });
 }
 
@@ -172,7 +200,24 @@ export async function deleteCatalogProduct(productId: string): Promise<{ success
     });
 }
 
+const UPLOAD_RETRY_DELAYS_MS = [1000, 3000];
+
+/** Sube una imagen. Si se corta la conexión la reenvía sola: repetirla no duplica nada en la tienda. */
 export async function uploadCatalogImage(file: File): Promise<string> {
+    for (let attempt = 0; ; attempt++) {
+        try {
+            return await sendCatalogImage(file);
+        } catch (err: unknown) {
+            // fetch lanza TypeError solo cuando falla la red; el resto son respuestas del servidor
+            if (!(err instanceof TypeError)) throw err;
+            if (attempt >= UPLOAD_RETRY_DELAYS_MS.length) throw new ConnectionError();
+            toast.info('Se cortó la conexión. Reenviando la imagen...', { id: 'catalog-upload-retry' });
+            await new Promise((resolve) => setTimeout(resolve, UPLOAD_RETRY_DELAYS_MS[attempt]));
+        }
+    }
+}
+
+async function sendCatalogImage(file: File): Promise<string> {
     const formData = new FormData();
     formData.append('file', file);
 
@@ -189,7 +234,10 @@ export async function uploadCatalogImage(file: File): Promise<string> {
     });
 
     if (!response.ok) {
-        throw new Error('Error al subir la imagen a la nube.');
+        const body: { detail?: unknown } | null = await response.json().catch(() => null);
+        throw new Error(
+            response.status < 500 && typeof body?.detail === 'string' ? body.detail : 'Error al subir la imagen a la nube.'
+        );
     }
 
     const json = await response.json();

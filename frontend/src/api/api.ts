@@ -61,6 +61,10 @@ import type {
 
 export const getMe = () => client<User>('/users/me');
 
+/** Perfil de una sesión recién creada, antes de guardarla en el store. */
+export const getMeWithToken = (token: string) =>
+    client<User>('/users/me', { headers: { Authorization: `Bearer ${token}` } });
+
 export const impersonateTenant = (tenant_id: string) => client<{access_token: string, token_type: string, role: string, redirect_to?: string}>(`/impersonate/${tenant_id}`, { method: 'POST' });
 
 export const impersonateUser = (user_id: string) => client<{access_token: string, token_type: string, role: string}>(`/impersonate/user/${user_id}`, { method: 'POST' });
@@ -2190,7 +2194,8 @@ export const deleteProveedor = (id: string) =>
 
 export const getSaasStaff = () => client<any[]>('/saas-staff/');
 
-export const createSaasStaff = (data: any) => client<any>('/saas-staff/', { method: 'POST', body: data });
+export const inviteSaasStaff = (data: { email: string; full_name?: string }) =>
+    client<{ email_sent: boolean; message: string }>('/saas-staff/invite', { method: 'POST', body: data, handlesUserError: true });
 
 export const updateSaasStaff = (id: string, data: any) => client<any>(`/saas-staff/${id}`, { method: 'PUT', body: data });
 
@@ -2207,7 +2212,7 @@ export const verifyActivationToken = (token: string) =>
 export const completeAccountActivation = (data: { token: string; password: string; password_confirm: string }) =>
     client<{ status: string; message: string; access_token: string; token_type: string; role: string; username: string; email: string }>('/auth/complete-activation', { method: 'POST', body: data });
 
-export const updateMyProfile = (data: { full_name?: string; avatar_url?: string }) => client<{ message: string; user: any }>('/auth/users/me/profile', { method: 'PUT', body: data });
+export const updateMyProfile = (data: { full_name?: string; avatar_url?: string }) => client<{ message: string; user: any }>('/users/me/profile', { method: 'PUT', body: data });
 
 
 

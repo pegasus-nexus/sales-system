@@ -11,6 +11,9 @@ class BaseEmailProvider(ABC):
     sin modificar la lógica de la aplicación.
     """
 
+    # False en simuladores: aceptan el mensaje, pero no llega a nadie.
+    delivers: bool = True
+
     @abstractmethod
     async def send_email(
         self,

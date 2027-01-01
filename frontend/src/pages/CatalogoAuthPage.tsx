@@ -263,6 +263,30 @@ export default function CatalogoAuthPage() {
         }
     };
 
+    // Inicia sesión con el correo y la contraseña del formulario. Devuelve false si no son válidos.
+    const loginWithPassword = async (): Promise<boolean> => {
+        const formData = new URLSearchParams();
+        formData.append('username', email.trim().toLowerCase());
+        formData.append('password', password);
+
+        const response = await fetch(`${BASE_URL}/token`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: formData,
+        });
+        if (!response.ok) return false;
+
+        const data = await response.json();
+        const userRes = await fetch(`${BASE_URL}/users/me`, {
+            headers: { 'Authorization': `Bearer ${data.access_token}` }
+        });
+        if (!userRes.ok) {
+            throw new Error('No pudimos cargar tu cuenta. Intenta de nuevo.');
+        }
+        login(data.access_token, await userRes.json());
+        return true;
+    };
+
     // Envío del formulario estándar (Correo + Contraseña)
     const handleStandardSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -273,6 +297,19 @@ export default function CatalogoAuthPage() {
                 if (!firstName.trim() || !lastName.trim() || !companyName.trim() || !email.trim() || !password.trim()) {
                     toast.error('Por favor completa todos los campos obligatorios.');
                     setIsLoading(false);
+                    return;
+                }
+
+                // Si el correo ya tiene cuenta, no se registra de nuevo: entra o pasa a iniciar sesión
+                if (await checkEmailExists(email.trim().toLowerCase())) {
+                    if (await loginWithPassword()) {
+                        toast.success('Ya tenías una cuenta con este correo. Iniciamos tu sesión.');
+                        navigate('/catalogo/admin');
+                    } else {
+                        setIsRegister(false);
+                        setPassword('');
+                        toast.info('Ya tienes una cuenta con este correo. Inicia sesión con tu contraseña o con Google.');
+                    }
                     return;
                 }
 
@@ -299,27 +336,8 @@ export default function CatalogoAuthPage() {
                 navigate('/catalogo/admin');
             } else {
                 // Iniciar sesión estándar
-                const formData = new URLSearchParams();
-                formData.append('username', email.trim().toLowerCase());
-                formData.append('password', password);
-
-                const response = await fetch(`${BASE_URL}/token`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                    body: formData,
-                });
-
-                if (!response.ok) {
+                if (!(await loginWithPassword())) {
                     throw new Error('Correo o contraseña incorrectos.');
-                }
-
-                const data = await response.json();
-                const userRes = await fetch(`${BASE_URL}/users/me`, {
-                    headers: { 'Authorization': `Bearer ${data.access_token}` }
-                });
-                if (userRes.ok) {
-                    const userData = await userRes.json();
-                    login(data.access_token, userData);
                 }
 
                 toast.success('Sesión iniciada correctamente.');

@@ -1,10 +1,10 @@
 import html
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import HTMLResponse
 
 from app.application.services.catalogo_service import CatalogoService
-from app.domain.models.catalogo import CatalogoConfig, CatalogoProducto
 from app.domain.models.user import User, UserRole
 from app.domain.schemas.catalogo import (
     CatalogoAuthResponse,
@@ -15,9 +15,11 @@ from app.domain.schemas.catalogo import (
     CatalogoProductoOut,
     CatalogoProductoUpdate,
     CatalogoRegisterRequest,
+    CatalogoSlugCheckOut,
+    CatalogoSlugUpdate,
     PublicCatalogoResponse,
 )
-from app.infrastructure.auth import get_current_active_user
+from app.infrastructure.auth import get_current_active_user, require_roles
 from app.infrastructure.repositories.catalogo_repository import (
     MongoCatalogoAuthRepository,
     MongoCatalogoConfigRepository,
@@ -25,6 +27,9 @@ from app.infrastructure.repositories.catalogo_repository import (
 )
 
 router = APIRouter(prefix="/catalogo", tags=["catalogo"])
+
+# Mismos roles que admite /catalogo/admin en el frontend (SUPERADMIN siempre pasa)
+require_catalog_manager = require_roles([UserRole.CATALOGO_MERCHANT, UserRole.ADMIN_MATRIZ])
 
 
 def get_catalogo_service() -> CatalogoService:
@@ -92,7 +97,7 @@ async def get_catalog_og_preview(
         desc = "Explora nuestro catálogo de productos y haz tu pedido directamente por WhatsApp."
         logo_url = "https://app.pegasus-nexus.com/vite.svg"
 
-    redirect_url = f"https://app.pegasus-nexus.com/c/{slug}"
+    redirect_url = f"https://app.pegasus-nexus.com/c/{quote(slug, safe='')}"
 
     html_content = f"""<!DOCTYPE html>
 <html lang="es">
@@ -154,7 +159,7 @@ async def check_email_availability(
 
 @router.get("/config", response_model=CatalogoConfigOut)
 async def get_my_catalog_config(
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_catalog_manager),
     service: CatalogoService = Depends(get_catalogo_service)
 ):
     """
@@ -166,7 +171,7 @@ async def get_my_catalog_config(
 @router.put("/config", response_model=CatalogoConfigOut)
 async def update_my_catalog_config(
     updates: CatalogoConfigUpdate,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_catalog_manager),
     service: CatalogoService = Depends(get_catalogo_service)
 ):
     """
@@ -175,9 +180,33 @@ async def update_my_catalog_config(
     return await service.update_tenant_config(current_user.tenant_id, updates)
 
 
+@router.get("/slug/check", response_model=CatalogoSlugCheckOut)
+async def check_my_slug(
+    text: str = Query(..., min_length=1, max_length=100),
+    current_user: User = Depends(require_catalog_manager),
+    service: CatalogoService = Depends(get_catalogo_service)
+):
+    """
+    Convierte un texto en enlace, indica si está libre para este comercio y propone una alternativa.
+    """
+    return await service.check_slug(current_user.tenant_id, text)
+
+
+@router.put("/slug", response_model=CatalogoConfigOut)
+async def change_my_slug(
+    data: CatalogoSlugUpdate,
+    current_user: User = Depends(require_catalog_manager),
+    service: CatalogoService = Depends(get_catalogo_service)
+):
+    """
+    Cambia el enlace público del catálogo. El anterior sigue funcionando.
+    """
+    return await service.change_slug(current_user.tenant_id, data.slug)
+
+
 @router.get("/productos", response_model=list[CatalogoProductoOut])
 async def list_my_products(
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_catalog_manager),
     service: CatalogoService = Depends(get_catalogo_service)
 ):
     """
@@ -189,7 +218,7 @@ async def list_my_products(
 @router.post("/productos", response_model=CatalogoProductoOut, status_code=status.HTTP_201_CREATED)
 async def create_product(
     data: CatalogoProductoCreate,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_catalog_manager),
     service: CatalogoService = Depends(get_catalogo_service)
 ):
     """
@@ -202,7 +231,7 @@ async def create_product(
 async def update_product(
     product_id: str,
     data: CatalogoProductoUpdate,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_catalog_manager),
     service: CatalogoService = Depends(get_catalogo_service)
 ):
     """
@@ -214,7 +243,7 @@ async def update_product(
 @router.delete("/productos/{product_id}")
 async def delete_product(
     product_id: str,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_catalog_manager),
     service: CatalogoService = Depends(get_catalogo_service)
 ):
     """
@@ -230,6 +259,7 @@ async def delete_product(
 @router.get("/admin/all-catalogs")
 async def list_all_catalogs_admin(
     current_user: User = Depends(get_current_active_user),
+    service: CatalogoService = Depends(get_catalogo_service)
 ):
     """
     [SUPERADMIN] Lista todos los catálogos digitales creados por clientes, con enlace público y conteo de productos.
@@ -237,19 +267,4 @@ async def list_all_catalogs_admin(
     if current_user.role not in [UserRole.SUPERADMIN, UserRole.SUPERADMIN_STAFF]:
         raise HTTPException(status_code=403, detail="No autorizado para ver catálogos globales")
 
-    configs = await CatalogoConfig.find({"is_active": {"$ne": False}}).to_list()
-    result = []
-    for c in configs:
-        count = await CatalogoProducto.find({"tenant_id": c.tenant_id, "is_deleted": {"$ne": True}}).count()
-        result.append({
-            "tenant_id": c.tenant_id,
-            "business_name": c.business_name,
-            "slug": c.slug,
-            "whatsapp_number": c.whatsapp_number,
-            "products_count": count,
-            "logo_url": c.logo_url,
-            "primary_color": c.primary_color,
-            "is_active": c.is_active,
-            "created_at": c.created_at.isoformat() if c.created_at else None
-        })
-    return result
+    return await service.list_all_catalogs()

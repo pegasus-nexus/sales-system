@@ -100,7 +100,11 @@ export default function PhoneCountryInput({
         }
     };
 
+    const digits = localNumber.replace(/\D/g, '');
+    const looksWrong = selectedCountry.code === 'BO' && digits.length > 0 && !/^[67]\d{7}$/.test(digits);
+
     return (
+        <>
         <div className={`flex rounded-xl border border-slate-300 bg-white shadow-xs overflow-hidden focus-within:ring-2 focus-within:ring-indigo-500 focus-within:border-indigo-500 transition-all ${className}`}>
             {/* Country Selector Dropdown */}
             <div className="relative flex items-center bg-slate-50 border-r border-slate-200">
@@ -108,7 +112,7 @@ export default function PhoneCountryInput({
                     value={selectedCountry.code}
                     onChange={handleCountryChange}
                     disabled={disabled}
-                    className="h-full pl-2.5 pr-6 py-2.5 bg-slate-50 text-gray-900 text-xs sm:text-sm font-semibold border-0 outline-none cursor-pointer appearance-none"
+                    className="h-full pl-2.5 pr-6 py-2.5 bg-slate-50 text-gray-900 text-base sm:text-sm font-semibold border-0 outline-none cursor-pointer appearance-none"
                     aria-label="Seleccionar país y código de área"
                 >
                     {COUNTRY_CODES.map((country) => (
@@ -125,13 +129,22 @@ export default function PhoneCountryInput({
             {/* Local Number Input */}
             <input
                 type="tel"
+                inputMode="tel"
                 value={localNumber}
                 onChange={handleNumberChange}
                 placeholder={placeholder || selectedCountry.placeholder}
                 required={required}
                 disabled={disabled}
-                className="w-full px-3 py-2.5 text-gray-900 bg-white placeholder-slate-400 text-xs sm:text-sm font-medium border-0 outline-none"
+                className="w-full px-3 py-2.5 text-gray-900 bg-white placeholder-slate-500 text-base sm:text-sm font-medium border-0 outline-none"
             />
         </div>
+        {looksWrong && (
+            <p role="status" className="mt-1 text-xs font-medium text-amber-700">
+                {digits.length === 8
+                    ? 'Revisa el número: los celulares de Bolivia empiezan con 6 o 7.'
+                    : `Revisa el número: los celulares de Bolivia tienen 8 dígitos y este tiene ${digits.length}.`}
+            </p>
+        )}
+        </>
     );
 }

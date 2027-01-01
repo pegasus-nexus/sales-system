@@ -77,6 +77,7 @@ async def test_get_public_catalog():
         "updated_at": now
     }
 
+    mock_auth_repo.get_tenant.return_value = {"id": "tenant-123", "plan": "FREE", "is_active": True}
     mock_producto_repo.list_by_tenant.return_value = [
         {
             "id": "prod-1",

@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field, EmailStr, ConfigDict, field_validator
 from app.domain.models.user import User, UserRole
 from app.domain.models.sucursal import Sucursal, TipoSucursal
 from app.infrastructure.auth import get_current_active_user, get_password_hash, require_roles
+from app.infrastructure.usernames import username_taken
 
 router = APIRouter()
 
@@ -167,7 +168,7 @@ async def get_users(current_user: User = Depends(get_current_active_user)):
     return [format_user_response(u) for u in users]
 
 
-@router.post("/users/employee", response_model=User)
+@router.post("/users/employee", response_model=UserResponse)
 async def create_cajero(
     data: CajeroCreate,
     current_user: User = Depends(require_roles([UserRole.ADMIN_MATRIZ, UserRole.ADMIN_SUCURSAL]))
@@ -186,13 +187,12 @@ async def create_cajero(
     if data.role in [UserRole.SUPERADMIN, UserRole.SUPERADMIN_STAFF] and current_user.role != UserRole.SUPERADMIN:
         raise HTTPException(status_code=403, detail="No tienes permisos para asignar roles de superadministración")
 
-    import re
     username_lower = data.username.lower()
-    if await User.find_one({"username": re.compile(f"^{re.escape(username_lower)}$", re.IGNORECASE)}):
+    if await username_taken(username_lower):
         raise HTTPException(status_code=400, detail="Username already exists")
 
     email_lower = data.email.lower()
-    if await User.find_one({"email": re.compile(f"^{re.escape(email_lower)}$", re.IGNORECASE)}):
+    if await username_taken(email_lower):
         raise HTTPException(status_code=400, detail="El correo electrónico ya está registrado")
 
     # Strict injection from JWT — client cannot override this
@@ -222,7 +222,7 @@ async def create_cajero(
     hashed = get_password_hash(data.password)
     cajero = User(
         username=username_lower,
-        email=data.email,
+        email=email_lower,
         hashed_password=hashed,
         full_name=data.full_name,
         role=data.role,
@@ -233,20 +233,20 @@ async def create_cajero(
     await cajero.create()
     from app.infrastructure.core.audit import log_audit
     await log_audit(current_user.tenant_id or "default", str(current_user.id), current_user.username, "CREATE_USER", "USER", str(cajero.id), {"role": cajero.role})
-    return cajero
+    return format_user_response(cajero)
 
 
 # Legacy /employees aliases kept for backward compatibility
-@router.get("/employees", response_model=List[User])
+@router.get("/employees", response_model=List[UserResponse])
 async def get_employees(current_user: User = Depends(get_current_active_user)):
     return await get_users(current_user)
 
 
-@router.post("/employees", response_model=User)
+@router.post("/employees", response_model=UserResponse)
 async def create_employee(data: CajeroCreate, current_user: User = Depends(require_roles([UserRole.ADMIN_MATRIZ, UserRole.ADMIN_SUCURSAL]))):
     return await create_cajero(data, current_user)
 
-@router.put("/users/{user_id}", response_model=User)
+@router.put("/users/{user_id}", response_model=UserResponse)
 async def update_employee(
     user_id: str,
     data: EmployeeUpdate,
@@ -273,18 +273,17 @@ async def update_employee(
     if data.role is not None and data.role in [UserRole.SUPERADMIN, UserRole.SUPERADMIN_STAFF] and current_user.role != UserRole.SUPERADMIN:
         raise HTTPException(status_code=403, detail="No tienes permisos para asignar roles de superadministración")
 
-    import re
     if data.username is not None:
         username_lower = data.username.lower()
         if username_lower != target_user.username:
-            if await User.find_one({"username": re.compile(f"^{re.escape(username_lower)}$", re.IGNORECASE)}):
+            if await username_taken(username_lower, exclude_id=target_user.id):
                 raise HTTPException(status_code=400, detail="El nombre de usuario ya existe")
             target_user.username = username_lower
 
     if data.email is not None:
         email_lower = data.email.lower()
         if email_lower != target_user.email:
-            if await User.find_one({"email": re.compile(f"^{re.escape(email_lower)}$", re.IGNORECASE)}):
+            if await username_taken(email_lower, exclude_id=target_user.id):
                 raise HTTPException(status_code=400, detail="El correo electrónico ya está registrado")
             target_user.email = email_lower
 
@@ -300,7 +299,7 @@ async def update_employee(
     await target_user.save()
     from app.infrastructure.core.audit import log_audit
     await log_audit(current_user.tenant_id or "default", str(current_user.id), current_user.username, "UPDATE_USER", "USER", str(target_user.id), {"role": target_user.role})
-    return target_user
+    return format_user_response(target_user)
 
 @router.patch("/users/{user_id}/status")
 async def toggle_employee_status(

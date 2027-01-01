@@ -1,9 +1,15 @@
 from typing import List, Optional
 import re
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field, EmailStr, ConfigDict, field_validator
+from app.application.services.staff_invitation_service import (
+    StaffInvitationConflictError,
+    StaffInvitationService,
+    is_invitation_pending,
+)
 from app.domain.models.user import User, UserRole
 from app.infrastructure.auth import get_current_active_user, get_password_hash, require_roles
+from app.infrastructure.usernames import username_taken
 from datetime import datetime
 
 router = APIRouter()
@@ -38,6 +44,7 @@ class SaasStaffResponse(BaseModel):
     full_name: Optional[str] = None
     role: UserRole
     is_active: bool = True
+    invitation_pending: bool = False
     created_at: Optional[datetime] = None
 
     model_config = ConfigDict(populate_by_name=True)
@@ -49,7 +56,8 @@ def format_saas_staff(user: User) -> dict:
         "email": user.email,
         "full_name": user.full_name,
         "role": user.role,
-        "is_active": True,
+        "is_active": user.is_active,
+        "invitation_pending": is_invitation_pending(user),
         "created_at": user.created_at
     }
 
@@ -60,7 +68,9 @@ async def list_saas_staff(
     """
     List all SUPERADMIN_STAFF users. Only the primary SUPERADMIN can access this.
     """
-    staff = await User.find(User.role == UserRole.SUPERADMIN_STAFF).to_list()
+    staff = await User.find(
+        {"role": UserRole.SUPERADMIN_STAFF, "is_active": {"$ne": False}}
+    ).to_list()
     return [format_saas_staff(u) for u in staff]
 
 @router.post("/", response_model=SaasStaffResponse, status_code=status.HTTP_201_CREATED)
@@ -72,8 +82,7 @@ async def create_saas_staff(
     Create a new SUPERADMIN_STAFF user.
     """
     # Check if username or email already exists
-    existing_user = await User.find_one({"$or": [{"username": staff_in.username}, {"email": staff_in.email}]})
-    if existing_user:
+    if await username_taken(staff_in.username) or await username_taken(staff_in.email):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="User with this username or email already exists."
@@ -90,6 +99,48 @@ async def create_saas_staff(
     )
     await new_staff.insert()
     return format_saas_staff(new_staff)
+
+class SaasStaffInvite(BaseModel):
+    email: EmailStr
+    full_name: Optional[str] = Field(default=None, max_length=120)
+
+
+class SaasStaffInviteResponse(BaseModel):
+    staff: SaasStaffResponse
+    email_sent: bool
+    message: str
+
+
+@router.post("/invite", response_model=SaasStaffInviteResponse)
+async def invite_saas_staff(
+    data: SaasStaffInvite,
+    request: Request,
+    current_user: User = Depends(require_roles([UserRole.SUPERADMIN]))
+):
+    """
+    Invita por correo a un colaborador SaaS: él verifica su correo y crea su contraseña.
+    Repetir la llamada con un correo pendiente reenvía la invitación.
+    """
+    try:
+        user, email_sent = await StaffInvitationService.invite(
+            email=data.email,
+            full_name=data.full_name,
+            ip_address=request.client.host if request.client else None,
+        )
+    except StaffInvitationConflictError as err:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(err)) from err
+
+    return {
+        "staff": format_saas_staff(user),
+        "email_sent": email_sent,
+        "message": (
+            f"Invitación enviada a {user.email}."
+            if email_sent
+            else f"La cuenta quedó pendiente, pero no se pudo enviar el correo a {user.email}. "
+            "Revisa la configuración de correo del servidor y reenvía la invitación."
+        ),
+    }
+
 
 class SaasStaffUpdate(BaseModel):
     full_name: Optional[str] = None
@@ -151,6 +202,8 @@ async def update_saas_staff(
     if staff_in.full_name is not None:
         staff.full_name = staff_in.full_name
     if staff_in.email is not None:
+        if await username_taken(staff_in.email, exclude_id=staff.id):
+            raise HTTPException(status_code=400, detail="Este correo ya está en uso por otra cuenta.")
         staff.email = staff_in.email
     if staff_in.password:
         staff.hashed_password = get_password_hash(staff_in.password)

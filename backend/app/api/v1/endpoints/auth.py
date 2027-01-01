@@ -56,7 +56,7 @@ async def login_for_access_token(request: Request, form_data: OAuth2PasswordRequ
     access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     access_token = create_access_token(
         data={
-            "sub": user.username,
+            "sub": str(user.id),
             "role": user.role,
             "tenant_id": user.tenant_id,
             "sucursal_id": user.sucursal_id
@@ -67,7 +67,7 @@ async def login_for_access_token(request: Request, form_data: OAuth2PasswordRequ
 
 @router.get("/users/me")
 async def read_users_me(current_user: User = Depends(get_current_active_user)):
-    user_dict = current_user.model_dump()
+    user_dict = current_user.model_dump(exclude={"hashed_password", "password_history"})
     if current_user.tenant_id:
         from beanie import PydanticObjectId
 
@@ -127,7 +127,7 @@ async def impersonate_tenant(tenant_id: str, current_user: User = Depends(get_cu
     access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     access_token = create_access_token(
         data={
-            "sub": admin_user.username,
+            "sub": str(admin_user.id),
             "role": admin_user.role,
             "tenant_id": admin_user.tenant_id,
             "sucursal_id": admin_user.sucursal_id
@@ -180,7 +180,7 @@ async def impersonate_user(user_id: str, current_user: User = Depends(get_curren
     access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     access_token = create_access_token(
         data={
-            "sub": target_user.username,
+            "sub": str(target_user.id),
             "role": target_user.role,
             "tenant_id": target_user.tenant_id,
             "sucursal_id": target_user.sucursal_id
@@ -224,7 +224,7 @@ class ChangePasswordRequest(BaseModel):
         return v
 
 
-@router.post("/change-password")
+@router.post("/auth/change-password")
 async def change_password(
     data: ChangePasswordRequest,
     current_user: User = Depends(get_current_active_user)
@@ -256,7 +256,7 @@ async def change_password(
     return {"message": "Contraseña actualizada exitosamente"}
 
 
-@router.post("/request-activation")
+@router.post("/auth/request-activation")
 @limiter.limit("5/minute")
 async def request_account_activation(
     request: Request,
@@ -275,7 +275,7 @@ async def request_account_activation(
     )
 
 
-@router.get("/verify-activation-token", response_model=VerifyTokenResponse)
+@router.get("/auth/verify-activation-token", response_model=VerifyTokenResponse)
 async def verify_activation_token(token: str):
     """
     Verifica que el token sea genuino y no haya expirado para mostrar la pantalla de creación de contraseña.
@@ -283,7 +283,7 @@ async def verify_activation_token(token: str):
     return await AccountActivationService.verify_token(token)
 
 
-@router.post("/complete-activation", response_model=CompleteActivationResponse)
+@router.post("/auth/complete-activation", response_model=CompleteActivationResponse)
 @limiter.limit("5/minute")
 async def complete_account_activation(
     request: Request,

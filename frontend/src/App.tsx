@@ -113,26 +113,31 @@ function FeaturesFetcher() {
         return;
     }
 
-    if (features.length === 0) {
+    // Las cuentas de catálogo no tienen acceso al ERP: esos endpoints les responden 403
+    const isCatalogOnly = user.role === 'CATALOGO_MERCHANT';
+
+    if (!isCatalogOnly && features.length === 0) {
       getMyFeatures()
         .then(res => setFeatures(res.features, res.plan_name, res.rubro, res.modulos_activos))
         .catch(() => {});
     }
 
     // Siempre refrescar settings y usuario al iniciar
-    getMyTenant()
-      .then(tenant => {
-          if (tenant.settings) {
-              setTenantSettings(tenant.settings);
-              if (tenant.settings.brand_color) {
-                  document.documentElement.style.setProperty('--brand-color', tenant.settings.brand_color);
-              }
-          }
-          if (tenant.plan_expires_at !== undefined) {
-              setPlanExpiresAt(tenant.plan_expires_at);
-          }
-      })
-      .catch(() => {});
+    if (!isCatalogOnly) {
+      getMyTenant()
+        .then(tenant => {
+            if (tenant.settings) {
+                setTenantSettings(tenant.settings);
+                if (tenant.settings.brand_color) {
+                    document.documentElement.style.setProperty('--brand-color', tenant.settings.brand_color);
+                }
+            }
+            if (tenant.plan_expires_at !== undefined) {
+                setPlanExpiresAt(tenant.plan_expires_at);
+            }
+        })
+        .catch(() => {});
+    }
 
     getMe()
       .then(freshUser => {

@@ -44,6 +44,16 @@ class CatalogoConfigUpdate(BaseModel):
     is_active: Optional[bool] = None
 
 
+class CatalogoSlugUpdate(BaseModel):
+    slug: str = Field(..., min_length=1, max_length=100)
+
+
+class CatalogoSlugCheckOut(BaseModel):
+    slug: str = Field(..., description="Enlace normalizado a partir del texto recibido")
+    available: bool
+    suggestion: Optional[str] = Field(default=None, description="Alternativa libre si está ocupado")
+
+
 class CatalogoConfigOut(BaseModel):
     id: str
     tenant_id: str
@@ -60,6 +70,8 @@ class CatalogoConfigOut(BaseModel):
     is_active: bool
     created_at: datetime
     updated_at: datetime
+    # Solo para el dueño: si tiene fecha, no puede cambiar el enlace hasta entonces
+    slug_change_available_at: Optional[datetime] = None
 
 
 class CatalogoProductoCreate(BaseModel):
