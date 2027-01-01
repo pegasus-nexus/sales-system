@@ -36,7 +36,13 @@ from app.domain.models.client_wallet import ClientWallet
 from app.domain.models.compra import PurchaseOrder, PurchaseReception
 from app.domain.models.cuenta_por_pagar import CuentaPorPagar
 from app.domain.models.branch_operating_hours import BranchOperatingHours
-from app.domain.models.contabilidad import CuentaContable, AsientoContable
+from app.domain.models.contabilidad import (
+    AsientoContable,
+    ConfigContable,
+    CuentaContable,
+    MayorMovimiento,
+    SecuenciaContable,
+)
 from app.domain.models.lote import LoteInventario
 from app.domain.models.cotizacion import Cotizacion
 from app.domain.models.service_monitor import ServiceHealthCheck, ServiceIncidentAlert, AdminPasswordSetupToken
@@ -149,6 +155,9 @@ async def init_db():
             BranchOperatingHours,
             CuentaContable,
             AsientoContable,
+            MayorMovimiento,
+            SecuenciaContable,
+            ConfigContable,
             LoteInventario,
             Cotizacion,
             ServiceHealthCheck,
@@ -172,6 +181,9 @@ async def init_db():
         ],
         skip_indexes=True
     )
+    # Los índices únicos contables son garantías del libro: se crean siempre.
+    from app.infrastructure.indices_contables import asegurar_indices_contables
+    await asegurar_indices_contables()
     # Crear índices optimizados para ventas_historicas_crudas y sales
     # Crear índices optimizados para ventas_historicas_crudas y sales
     from pymongo import ASCENDING, DESCENDING

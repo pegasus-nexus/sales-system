@@ -8,6 +8,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.application.services import credito_service, sales_anulacion_service
+from app.application.services.contabilidad.integracion import ContabilidadIntegracion
 from app.application.services.credito_service import CreditoService
 from app.application.services.sales_anulacion_service import SalesAnulacionService
 from app.domain.models.credito import EstadoCuenta, EstadoDeuda
@@ -69,6 +70,9 @@ def anulacion(monkeypatch, sale):
     client.__getitem__.return_value.ventas_historicas_crudas.delete_many = AsyncMock()
     monkeypatch.setattr(sales_anulacion_service, "get_client", lambda: client)
     monkeypatch.setattr(SalesAnulacionService, "_get_sale_repo", staticmethod(lambda: repo))
+    # El asiento contable se prueba aparte; aquí solo interesa la deuda.
+    monkeypatch.setattr(ContabilidadIntegracion, "revertir_venta", AsyncMock())
+    monkeypatch.setattr(ContabilidadIntegracion, "registrar_venta", AsyncMock())
     return SimpleNamespace(ctx=ctx, repo=repo)
 
 

@@ -5,7 +5,9 @@ import {
   seedPlanCuentas, 
   getEstadoResultados, 
   getBalanceGeneral, 
-  getFlujoEfectivo 
+  getFlujoEfectivo,
+  getSaldos,
+  rangoDiaBolivia,
 } from '../api/contabilidad';
 import { getSucursales } from '../api/api';
 import { 
@@ -14,13 +16,14 @@ import {
   Scale, 
   TrendingUp, 
   Play, 
-  CheckCircle, 
   XCircle,
   Calendar,
-  FileSpreadsheet
+  FileSpreadsheet,
+  Settings
 } from 'lucide-react';
 import { toast } from 'sonner';
 import LibroDiarioTab from '../components/contabilidad/LibroDiarioTab';
+import ConfiguracionContableTab from '../components/contabilidad/ConfiguracionContableTab';
 
 const TAB_OPTIONS = [
   { id: 'plan', label: 'Plan de Cuentas', icon: BookOpen },
@@ -28,6 +31,7 @@ const TAB_OPTIONS = [
   { id: 'resultados', label: 'Estado de Resultados', icon: FileText },
   { id: 'balance', label: 'Balance General', icon: Scale },
   { id: 'flujo', label: 'Flujo de Efectivo', icon: TrendingUp },
+  { id: 'config', label: 'Configuración y Cierre', icon: Settings },
 ] as const;
 
 export default function ContabilidadPage() {
@@ -52,31 +56,39 @@ export default function ContabilidadPage() {
     enabled: activeTab === 'plan',
   });
 
+  // Saldos derivados del libro mayor (fuente única), no de un campo almacenado.
+  const { data: saldos } = useQuery({
+    queryKey: ['saldos-contables', sucursalId],
+    queryFn: () => getSaldos(undefined, sucursalId || undefined),
+    enabled: activeTab === 'plan',
+  });
+  const saldoPorCuenta = new Map((saldos ?? []).map(s => [s.cuenta_id, s.saldo]));
+
   const { data: estadoResultados, isLoading: isLoadingResultados } = useQuery({
     queryKey: ['estado-resultados', fechaInicio, fechaFin, sucursalId],
-    queryFn: () => getEstadoResultados(fechaInicio, fechaFin, sucursalId || undefined),
+    queryFn: () => getEstadoResultados(rangoDiaBolivia(fechaInicio), rangoDiaBolivia(fechaFin, true), sucursalId || undefined),
     enabled: activeTab === 'resultados',
   });
 
   const { data: balanceGeneral, isLoading: isLoadingBalance } = useQuery({
     queryKey: ['balance-general', fechaCorte, sucursalId],
-    queryFn: () => getBalanceGeneral(fechaCorte, sucursalId || undefined),
+    queryFn: () => getBalanceGeneral(rangoDiaBolivia(fechaCorte, true), sucursalId || undefined),
     enabled: activeTab === 'balance',
   });
 
   const { data: flujoEfectivo, isLoading: isLoadingFlujo } = useQuery({
     queryKey: ['flujo-efectivo', fechaInicio, fechaFin, sucursalId],
-    queryFn: () => getFlujoEfectivo(fechaInicio, fechaFin, sucursalId || undefined),
+    queryFn: () => getFlujoEfectivo(rangoDiaBolivia(fechaInicio), rangoDiaBolivia(fechaFin, true), sucursalId || undefined),
     enabled: activeTab === 'flujo',
   });
 
   const seedMutation = useMutation({
     mutationFn: seedPlanCuentas,
     onSuccess: (data) => {
-      toast.success(data.message);
+      toast.success(`Plan de cuentas listo: ${data.length} cuentas`);
       queryClient.invalidateQueries({ queryKey: ['plan-cuentas'] });
     },
-    onError: (err: any) => {
+    onError: (err: Error) => {
       toast.error(err.message || 'Error al inicializar');
     }
   });
@@ -210,12 +222,14 @@ export default function ContabilidadPage() {
                     <th className="pb-3 font-bold">Nombre</th>
                     <th className="pb-3 font-bold">Tipo</th>
                     <th className="pb-3 font-bold">Naturaleza</th>
-                    <th className="pb-3 font-bold text-right">Saldo Actual</th>
+                    <th className="pb-3 font-bold text-right">Saldo (libro mayor)</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
-                  {planCuentas?.map(cuenta => (
-                    <tr key={cuenta._id} className="hover:bg-gray-50 transition-colors">
+                  {planCuentas?.map(cuenta => {
+                    const saldo = saldoPorCuenta.get(cuenta.id) ?? 0;
+                    return (
+                    <tr key={cuenta.id} className="hover:bg-gray-50 transition-colors">
                       <td className="py-3 font-mono text-xs text-gray-500 whitespace-nowrap" style={{ paddingLeft: `${(cuenta.nivel - 1) * 20}px` }}>
                         {cuenta.codigo}
                       </td>
@@ -228,11 +242,12 @@ export default function ContabilidadPage() {
                         </span>
                       </td>
                       <td className="py-3 text-xs text-gray-500">{cuenta.naturaleza}</td>
-                      <td className={`py-3 text-right font-mono ${cuenta.saldo_actual !== 0 ? 'font-bold text-gray-900' : 'text-gray-400'}`}>
-                        {formatBs(cuenta.saldo_actual)}
+                      <td className={`py-3 text-right font-mono ${saldo !== 0 ? 'font-bold text-gray-900' : 'text-gray-400'}`}>
+                        {formatBs(saldo)}
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             )}
@@ -241,6 +256,8 @@ export default function ContabilidadPage() {
       )}
 
       {activeTab === 'diario' && <LibroDiarioTab />}
+
+      {activeTab === 'config' && <ConfiguracionContableTab />}
 
       {activeTab === 'resultados' && (
         <div className="flex flex-col gap-6">
@@ -310,10 +327,12 @@ export default function ContabilidadPage() {
             <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-8 w-full mx-auto print:shadow-none print:border-none print:p-0">
               <div className="flex justify-between items-center mb-8">
                 <h2 className="text-2xl font-black text-gray-900">Balance General</h2>
-                <div className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-bold ${balanceGeneral.ecuacion_contable_ok ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700'}`}>
-                  {balanceGeneral.ecuacion_contable_ok ? <CheckCircle size={18} /> : <XCircle size={18} />}
-                  Ecuación Contable: {balanceGeneral.ecuacion_contable_ok ? 'Cuadra' : 'No Cuadra'}
-                </div>
+                {balanceGeneral.advertencia && (
+                  <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200 max-w-md">
+                    <XCircle size={16} className="shrink-0" />
+                    {balanceGeneral.advertencia}
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-12">
