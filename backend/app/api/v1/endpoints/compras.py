@@ -175,7 +175,9 @@ async def create_purchase_reception(
         return await service.confirm_purchase_reception(
             reception,
             usuario_id=str(current_user.id),
-            usuario_nombre=current_user.full_name
+            usuario_nombre=current_user.full_name,
+            # Una compra antigua no sale del cajón de hoy
+            afecta_caja=not reception_in.es_historico,
         )
     except HTTPException:
         raise
