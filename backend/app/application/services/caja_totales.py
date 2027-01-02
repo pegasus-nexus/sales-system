@@ -29,7 +29,7 @@ class TotalesSesion:
     ventas_efectivo: Decimal = Decimal("0")
     ingresos_efectivo: Decimal = Decimal("0")
     cambio: Decimal = Decimal("0")
-    gastos: Decimal = Decimal("0")
+    gastos: Decimal = Decimal("0")  # gastos manuales + compras pagadas en efectivo
     ajustes: Decimal = Decimal("0")
     ventas_qr: Decimal = Decimal("0")
     ventas_tarjeta: Decimal = Decimal("0")
@@ -88,6 +88,11 @@ def calcular_totales(movimientos: Iterable[CajaMovimiento], monto_inicial) -> To
             t.cambio += signo_egreso
         elif st == SubtipoMovimiento.GASTO:
             t.gastos += signo_egreso
+        elif st == SubtipoMovimiento.EGRESO_COMPRA:
+            # Los movimientos sin referencia son anteriores a la corrección: también se
+            # creaban por compras con QR/banco, así que no prueban salida de efectivo.
+            if m.referencia_id:
+                t.gastos += signo_egreso
         elif st == SubtipoMovimiento.AJUSTE:
             t.ajustes += signo_ingreso
         if st in _VENTA_SUBTIPOS and m.tipo == "INGRESO" and m.sale_id:

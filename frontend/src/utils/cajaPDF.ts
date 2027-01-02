@@ -61,7 +61,8 @@ function subtipoColor(subtipo: string): [number, number, number] {
         case 'VENTA_QR':        return C.sky;
         case 'VENTA_TARJETA':   return C.purple;
         case 'CAMBIO':          return C.amber;
-        case 'GASTO':           return C.red;
+        case 'GASTO':
+        case 'EGRESO_COMPRA':   return C.red;
         case 'APERTURA':        return C.primary;
         default:                return C.gray;
     }
@@ -75,6 +76,7 @@ function subtipoLabel(subtipo: string): string {
         VENTA_TARJETA:    'Tarjeta',
         CAMBIO:           'Cambio',
         GASTO:            'Gasto',
+        EGRESO_COMPRA:    'Compra',
         AJUSTE:           'Ajuste',
         INGRESO_EFECTIVO: 'Ing. Ef.',
         INGRESO_QR:       'Ing. QR',
@@ -250,7 +252,7 @@ export function generarPDFSesion(
     }
     y = drawDivider(doc, y, margin, W);
     y = drawFormulaRow(doc, '(-) Vuelto / Cambio entregado', '— Efectivo devuelto a clientes', -cambio, y, margin, W, C.red);
-    y = drawFormulaRow(doc, '(-) Gastos de Caja', '— Egresos físicos registrados en el turno', -gastos, y, margin, W, C.red);
+    y = drawFormulaRow(doc, '(-) Gastos y Compras', '— Egresos físicos registrados en el turno', -gastos, y, margin, W, C.red);
     if (ajustes !== 0) {
         y = drawFormulaRow(doc, '(±) Ajustes', '— Correcciones manuales autorizadas', ajustes, y, margin, W, C.amber);
     }

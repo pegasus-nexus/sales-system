@@ -89,6 +89,7 @@ class CajaMovimiento(Document):
     descripcion:  str
     categoria_id: Optional[str] = None         # for GASTO
     sale_id:      Optional[str] = None         # for VENTA_EFECTIVO / CAMBIO
+    referencia_id: Optional[str] = None        # for EGRESO_COMPRA (recepción pagada en efectivo)
     fecha:        datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     created_at:   datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 

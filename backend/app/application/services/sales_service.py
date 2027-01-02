@@ -589,21 +589,33 @@ class SalesService:
                     return sale
 
         # ── Ejecutar con reintento automático ante WriteConflict ──────────────
-        try:
-            sale = await retry_on_write_conflict(_run_transaction)
-        except DuplicateKeyError:
-            logger.warning(
-                f"🔒 Anti-Duplicado: Venta duplicada bloqueada por Idempotency Key (DuplicateKeyError). "
-                f"Cajero={current_user.username}, IdempotencyKey={sale_in.idempotency_key}"
-            )
-            existing_sale = await Sale.find_one({
-                "tenant_id": tenant_id,
-                "idempotency_key": sale_in.idempotency_key
-            })
-            if existing_sale:
-                return existing_sale
-            else:
-                raise HTTPException(status_code=409, detail="Venta duplicada detectada y bloqueada.")
+        es_nueva = True
+
+        async def _registrar_una_vez() -> Sale:
+            """Registra la venta o, si otro envío con la misma clave ganó, devuelve esa."""
+            nonlocal es_nueva
+            try:
+                return await _run_transaction()
+            except (DuplicateKeyError, HTTPException) as exc:
+                # HTTPException también: el envío gemelo pudo llevarse el último stock.
+                existente = await Sale.find_one({
+                    "tenant_id": tenant_id,
+                    "idempotency_key": sale_in.idempotency_key
+                }) if sale_in.idempotency_key else None
+                if existente:
+                    logger.warning(
+                        f"🔒 Anti-Duplicado: envío simultáneo bloqueado. "
+                        f"Cajero={current_user.username}, IdempotencyKey={sale_in.idempotency_key}"
+                    )
+                    es_nueva = False
+                    return existente
+                if isinstance(exc, HTTPException):
+                    raise
+                raise HTTPException(status_code=409, detail="Venta duplicada detectada y bloqueada.") from exc
+
+        sale = await retry_on_write_conflict(_registrar_una_vez)
+        if not es_nueva:
+            return sale
 
         from app.application.services.sales_sync_service import SalesSyncService
         SalesSyncService.sync_sale_to_historical_background(sale)

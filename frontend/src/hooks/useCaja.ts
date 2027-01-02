@@ -26,7 +26,7 @@ export interface CajaSesion {
 export interface CajaMovimiento {
     _id: string;
     sesion_id: string;
-    subtipo: 'APERTURA' | 'VENTA_EFECTIVO' | 'VENTA_QR' | 'VENTA_TARJETA' | 'CAMBIO' | 'GASTO' | 'AJUSTE' | 'INGRESO_EFECTIVO' | 'INGRESO_QR' | 'INGRESO_TARJETA';
+    subtipo: 'APERTURA' | 'VENTA_EFECTIVO' | 'VENTA_QR' | 'VENTA_TARJETA' | 'CAMBIO' | 'GASTO' | 'EGRESO_COMPRA' | 'AJUSTE' | 'INGRESO_EFECTIVO' | 'INGRESO_QR' | 'INGRESO_TARJETA';
     tipo: 'INGRESO' | 'EGRESO';
     monto: number;
     descripcion?: string;

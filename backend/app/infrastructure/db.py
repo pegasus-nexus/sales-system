@@ -199,6 +199,9 @@ async def init_db():
         except Exception as e:
             print(f"Skipping index {idx_name} creation: {e}", flush=True)
 
+    from app.infrastructure.indices_criticos import asegurar_indice_ventas_unicas
+    await asegurar_indice_ventas_unicas(col_sales)
+
     # Índices optimizados para BI (products, inventario, descuentos, audit_logs)
     col_prods = database["products"]
     try:

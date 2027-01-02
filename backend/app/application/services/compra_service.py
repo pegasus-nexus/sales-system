@@ -1,3 +1,4 @@
+import logging
 import math
 from typing import List, Optional
 from datetime import datetime, timezone
@@ -11,6 +12,8 @@ from app.infrastructure.db import get_client
 from app.domain.models.caja import CajaSesion, CajaMovimiento, EstadoSesion, SubtipoMovimiento
 from app.domain.models.cuenta_por_pagar import CuentaPorPagar
 from app.infrastructure.repositories.compra import PurchaseOrderRepository, PurchaseReceptionRepository
+
+logger = logging.getLogger("CompraService")
 
 def _to_decimal(val) -> Decimal:
     if val is None:
@@ -62,11 +65,34 @@ class CompraService:
         order.updated_at = datetime.now(timezone.utc)
         return await self.purchase_orders.update(order)
 
+    @staticmethod
+    async def _caja_que_paga(tenant_id: str, sucursal_id: str, usuario_id: str, session) -> Optional[CajaSesion]:
+        """
+        Caja de la que sale el efectivo: la de quien registra la compra o, si no
+        tiene, la única abierta en la sucursal. Con varias abiertas no se adivina:
+        cargarla a otra cajera le crearía un faltante falso.
+        """
+        abiertas = await CajaSesion.find(
+            CajaSesion.tenant_id == tenant_id,
+            CajaSesion.sucursal_id == sucursal_id,
+            CajaSesion.estado == EstadoSesion.ABIERTA,
+            session=session
+        ).to_list()
+        propia = next((s for s in abiertas if s.cajero_id == usuario_id), None)
+        if propia:
+            return propia
+        if len(abiertas) == 1:
+            return abiertas[0]
+        if abiertas:
+            logger.warning("Compra en efectivo sin caja asignada: %d cajas abiertas en %s", len(abiertas), sucursal_id)
+        return None
+
     async def confirm_purchase_reception(
         self,
         reception: PurchaseReception,
         usuario_id: str,
-        usuario_nombre: str
+        usuario_nombre: str,
+        afecta_caja: bool = True,
     ) -> PurchaseReception:
         """
         Registra la recepción física de la mercadería, actualiza stock (Inventario),
@@ -298,13 +324,12 @@ class CompraService:
                     await cuenta.insert(session=session)
                     reception.estado_pago = "PENDIENTE"
                 else:
-                    # Descontar de la caja si es pago al contado
-                    sesion_abierta = await CajaSesion.find_one(
-                        CajaSesion.tenant_id == reception.tenant_id,
-                        CajaSesion.sucursal_id == reception.sucursal_id,
-                        CajaSesion.estado == EstadoSesion.ABIERTA,
-                        session=session
-                    )
+                    # Solo el efectivo sale del cajón; QR y banco no tocan la caja
+                    sesion_abierta = None
+                    if afecta_caja and reception.metodo_pago == "CONTADO_EFECTIVO":
+                        sesion_abierta = await self._caja_que_paga(
+                            reception.tenant_id, reception.sucursal_id, usuario_id, session
+                        )
                     if sesion_abierta:
                         movimiento = CajaMovimiento(
                             tenant_id=reception.tenant_id,
@@ -315,7 +340,8 @@ class CompraService:
                             subtipo=SubtipoMovimiento.EGRESO_COMPRA,
                             tipo="EGRESO",
                             monto=reception.total_real,
-                            descripcion=f"Pago por ingreso de mercadería a proveedor: {reception.proveedor_nombre}"
+                            descripcion=f"Pago por ingreso de mercadería a proveedor: {reception.proveedor_nombre}",
+                            referencia_id=str(reception.id),
                         )
                         await movimiento.insert(session=session)
                     reception.estado_pago = "PAGADO"

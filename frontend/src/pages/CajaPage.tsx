@@ -100,6 +100,7 @@ function SubtipoBadge({ subtipo }: { subtipo: string }) {
         VENTA_TARJETA: { label: 'Tarjeta', cls: 'bg-purple-50 text-purple-700 border border-purple-100' },
         CAMBIO: { label: 'Cambio', cls: 'bg-amber-50 text-amber-700 border border-amber-100' },
         GASTO: { label: 'Gasto', cls: 'bg-red-50 text-red-700 border border-red-100' },
+        EGRESO_COMPRA: { label: 'Compra', cls: 'bg-red-50 text-red-700 border border-red-100' },
         AJUSTE: { label: 'Ajuste', cls: 'bg-gray-100 text-gray-600' },
     };
     const { label, cls } = map[subtipo] ?? { label: subtipo, cls: 'bg-gray-100 text-gray-600' };
@@ -802,7 +803,7 @@ export default function CajaPage() {
                                     {/* Tooltip Hover Explicativo */}
                                     <div className="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-48 opacity-0 group-hover:opacity-100 transition-opacity bg-gray-900 text-white text-[10px] rounded p-2 z-20 shadow-xl">
                                         <p className="font-bold border-b border-gray-700 pb-1 mb-1">Desglose de Salidas:</p>
-                                        <div className="flex justify-between"><span>Gastos Físicos:</span><span className="font-mono">{fmt(resumen.total_gastos)}</span></div>
+                                        <div className="flex justify-between"><span>Gastos y Compras:</span><span className="font-mono">{fmt(resumen.total_gastos)}</span></div>
                                         <div className="flex justify-between"><span>Vueltos/Cambio:</span><span className="font-mono">{fmt(resumen.total_cambio)}</span></div>
                                         <div className="flex justify-between text-red-300"><span>Ventas Anuladas:</span><span className="font-mono">{fmt(Math.abs(anulacionesPuras))}</span></div>
                                     </div>
@@ -1231,7 +1232,7 @@ export default function CajaPage() {
                                                     <span className="font-mono font-bold text-amber-600">-{fmt(resumen?.total_cambio)}</span>
                                                 </div>
                                                 <div className="flex justify-between items-center text-sm">
-                                                    <span className="text-gray-400 font-medium">- Gastos Registrados</span>
+                                                    <span className="text-gray-400 font-medium">- Gastos y Compras</span>
                                                     <span className="font-mono font-bold text-red-500">-{fmt(resumen?.total_gastos)}</span>
                                                 </div>
                                                 {((resumen?.total_ajustes) || 0) !== 0 && (

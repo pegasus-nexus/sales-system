@@ -97,3 +97,19 @@ def test_sesiones_distintas_cajeras_no_se_mezclan():
     assert (ta.saldo_calculado, ta.total_qr, ta.sale_ids) == (D("300"), D("50"), {"a1", "a2"})
     assert (tb.saldo_calculado, tb.total_qr, tb.sale_ids) == (D("360"), D("0"), {"b1"})
     assert ta.sale_ids.isdisjoint(tb.sale_ids)
+
+
+def test_compra_en_efectivo_sale_del_cajon():
+    compra = mov(S.EGRESO_COMPRA, "EGRESO", D("200"))
+    compra.referencia_id = "recepcion1"
+    t = calcular_totales([mov(S.VENTA_EFECTIVO, "INGRESO", D("500"), "v1"), compra], D("100"))
+    assert t.saldo_calculado == D("400")
+    assert t.gastos == D("200")
+    assert t.total_ventas == D("500")  # comprar no reduce lo vendido
+
+
+def test_compra_antigua_sin_referencia_no_cambia_el_arqueo():
+    """Antes se creaba también para compras con QR/banco: no prueba salida de efectivo."""
+    compra = mov(S.EGRESO_COMPRA, "EGRESO", D("200"))
+    compra.referencia_id = None
+    assert calcular_totales([compra], D("100")).saldo_calculado == D("100")
